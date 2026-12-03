@@ -1,0 +1,19 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "pdf-reader",
+  "displayName": "PDF Reader & Literature Manager",
+  "version": "2.0.0",
+  "description": "脱离 Zotero 的全功能 AGY 本地学术文献库与侧边栏 PDF 阅读批注插件：支持 SQLite 全文检索、多级合集与标签、DOI/arXiv/BibTeX 自动抓取、Zotero 一键迁移、Markdown 笔记、BibTeX/GB7714 导出、PDF 标注并一键插入对话框。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开个人文献库，从本机 Zotero 一键迁移全部文献与 PDF",
+    "按 DOI 或 arXiv ID 抓取文献并归类到指定合集",
+    "搜索我的文献库并导出当前合集的 BibTeX 到论文项目",
+    "在侧边栏打开 PDF 阅读器，查看我在这个 PDF 里做的标注并整理成文献笔记"
+  ],
+  "author": {
+    "name": "Local Author"
+  },
+  "license": "MIT",
+  "keywords": ["pdf", "reader", "literature", "zotero", "bibtex", "annotations", "sidebar"]
+}

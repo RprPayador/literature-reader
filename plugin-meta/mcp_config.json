@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "viewer": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/server.cjs",
+        "--data-dir",
+        "${PLUGIN_DATA}",
+        "--plugin-root",
+        "${PLUGIN_ROOT}"
+      ]
+    }
+  }
+}

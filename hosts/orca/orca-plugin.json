@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "literature-reader",
+  "name": "文献库",
+  "version": "0.1.0",
+  "description": "在 Orca 中查阅共享文献库，阅读 PDF 和 Markdown，并保存批注。",
+  "engines": { "orca": ">=1.4.248" },
+  "main": "worker.mjs",
+  "capabilities": [{ "kind": "workspace:read" }],
+  "contributes": {
+    "panels": [{ "id": "library", "title": "文献库", "icon": "book", "entry": "ui/viewer.html", "ui": "html" }],
+    "customEditors": [{
+      "id": "pdf-reader",
+      "title": "PDF 阅读器",
+      "extensions": [".pdf"],
+      "entry": "ui/viewer.html",
+      "priority": "default",
+      "contentKind": "bytes",
+      "frame": "isolated"
+    }]
+  }
+}

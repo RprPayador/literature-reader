@@ -1,0 +1,42 @@
+{
+  "name": "agy-pdf-reader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Antigravity MCP App plugin for viewing, linking, annotating, commenting on PDFs in the sidebar and inserting quotes/comments into chat.",
+  "scripts": {
+    "dev:ui": "vite",
+    "build:ui": "vite build",
+    "build:server": "node scripts/build-server.mjs",
+    "build:plugin": "node scripts/build-plugin.mjs",
+    "build": "npm run build:ui && npm run build:server && npm run build:plugin",
+    "build:host-assets": "npm run build:ui && npm run build:server && node scripts/build-plugin.mjs --no-install && vite build --mode native",
+    "build:hosts": "npm run build:host-assets && node scripts/build-hosts.mjs",
+    "build:portable": "npm run build:host-assets && node scripts/build-hosts.mjs --portable",
+    "start:desktop": "electron dist-desktop",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.0",
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "katex": "^0.19.1",
+    "pdfjs-dist": "^5.4.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.8",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "42.11.18",
+    "esbuild": "^0.25.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0"
+  }
+}

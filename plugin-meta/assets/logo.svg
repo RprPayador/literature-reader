@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#9F1239"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="78" y1="14" x2="104" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDA4AF"/>
+      <stop offset="100%" stop-color="#FB7185"/>
+    </linearGradient>
+  </defs>
+  <!-- Document base with ~11% margin -->
+  <path d="M26 14 H76 L104 42 V104 C104 110.627 98.627 116 92 116 H26 C19.373 116 14 110.627 14 104 V26 C14 19.373 19.373 14 26 14 Z" fill="url(#bg)"/>
+  <!-- Folded corner -->
+  <path d="M76 14 V34 C76 38.418 79.582 42 84 42 H104 L76 14 Z" fill="url(#fold)"/>
+  <!-- Highlighted text bars -->
+  <rect x="28" y="48" width="44" height="8" rx="4" fill="#FDE047"/>
+  <rect x="28" y="64" width="58" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>
+  <rect x="28" y="76" width="42" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.72"/>
+  <!-- Comment & Insert-to-chat bubble badge -->
+  <circle cx="94" cy="94" r="21" fill="#0F172A" stroke="#FFFFFF" stroke-width="3.5"/>
+  <path d="M86 94 H102 M96 88 L102 94 L96 100" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
