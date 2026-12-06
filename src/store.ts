@@ -364,7 +364,7 @@ export class PdfStore {
     try {
       this.onDocMigratedHook?.(cleanOld, cleanNew);
     } catch {
-      // Non-fatal Q&A thread migration hook
+      // Non-fatal translation cache migration issue
     }
 
     return migrated.length;

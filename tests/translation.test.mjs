@@ -67,7 +67,7 @@ test('MCP bilingual translation: custom LLM batching, SQLite cache hits, manual 
   try {
     // 1. Configure custom OpenAI-compatible profile
     const saveSettingsRes = await client.callTool({
-      name: 'app_save_qa_settings',
+      name: 'app_save_model_settings',
       arguments: {
         profiles: [
           {

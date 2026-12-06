@@ -17,9 +17,7 @@ import {
   Paperclip,
   Pencil,
   RotateCcw,
-  Send,
   Settings,
-  Sparkles,
   Star,
   StickyNote,
   Trash2,
@@ -325,10 +323,8 @@ interface AnnotationsDrawerProps {
   onClearAnnotations: (mode: 'resolved_and_outdated' | 'all') => Promise<void>;
   onInsertAnnotation: (ann: PdfAnnotation) => void;
   onCopyAnnotation: (ann: PdfAnnotation) => void;
-  onSendAnnotation: (ann: PdfAnnotation) => void;
   onInsertAll: () => void;
   onExportMarkdown: (saveBesidePdf: boolean) => void;
-  onOpenQaFloat?: (ann: PdfAnnotation) => void;
 }
 
 export const AnnotationsDrawer: React.FC<AnnotationsDrawerProps> = ({
@@ -344,10 +340,8 @@ export const AnnotationsDrawer: React.FC<AnnotationsDrawerProps> = ({
   onClearAnnotations,
   onInsertAnnotation,
   onCopyAnnotation,
-  onSendAnnotation,
   onInsertAll,
   onExportMarkdown,
-  onOpenQaFloat,
 }) => {
   const [statusTab, setStatusTab] = useState<'open' | 'archived'>('open');
   const [filterText, setFilterText] = useState('');
@@ -520,7 +514,7 @@ export const AnnotationsDrawer: React.FC<AnnotationsDrawerProps> = ({
             {statusTab === 'archived'
               ? '暂无已解决或原文已变动的历史批注。改完 PDF 重新编译后，被删除或改写的旧批注会自动归档到这里。'
               : annotations.length === 0
-                ? '在 PDF 中划词或「框选区域」即可添加批注或向 AI 提问。'
+                ? '划选文字或在 PDF 中框选区域即可添加批注。'
                 : openCount === 0
                   ? '所有批注均已解决或归档，可切换到「已解决 / 原文已变动」查看或清理。'
                   : '没有符合筛选条件的批注。'}
@@ -673,27 +667,6 @@ export const AnnotationsDrawer: React.FC<AnnotationsDrawerProps> = ({
                       <MessageSquarePlus size={12} />
                       {caps.canUpdateModelContext ? '插入对话框' : '复制引用'}
                     </button>
-
-                    {onOpenQaFloat && (
-                      <button
-                        className="mini-btn"
-                        style={{ color: '#6366f1' }}
-                        onClick={() => onOpenQaFloat(ann)}
-                        title="在原位置展开 AI 多轮问答悬浮窗"
-                      >
-                        <Sparkles size={11} /> 问 AI
-                      </button>
-                    )}
-
-                    {caps.canSendMessage && (
-                      <button
-                        className="mini-btn"
-                        onClick={() => onSendAnnotation(ann)}
-                        title="直接把这条批注发给所属对话的 AI 讨论"
-                      >
-                        <Send size={11} /> 发送
-                      </button>
-                    )}
 
                     <button
                       className="mini-btn"

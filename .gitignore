@@ -5,7 +5,9 @@ dist-host-ui/
 dist-desktop/
 dist-orca/
 dist-portable/
+dist-package/
 plugin-dist/
+*.tgz
 *.log
 .DS_Store
 claude-mcp/dist/

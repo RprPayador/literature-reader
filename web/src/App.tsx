@@ -20,10 +20,7 @@ import type {
   PdfBootstrapPayload,
   PdfDocumentRecord,
   PdfFitMode,
-  QaAskRouteMode,
   QaSettings,
-  QaThread,
-  QaThreadSummary,
   ReaderPreferences,
   StagedChatItem,
   TexLinksSummary,
@@ -52,7 +49,7 @@ import {
   type PageBoxMetric,
   type ScrollAnchor,
 } from './scrollAnchor.js';
-import { CommentFloatingPopover, QaFloatingPopover } from './components/AnnotationPopovers.js';
+import { CommentFloatingPopover } from './components/AnnotationPopovers.js';
 import {
   AnnotationsDrawer,
   COLOR_HEX,
@@ -69,7 +66,6 @@ import {
   type HoveredMdBlockInfo,
 } from './components/MarkdownViewer.js';
 import type { MdHeading, MdSearchMatch } from './markdownEngine.js';
-import { QaHubDrawer } from './components/QaDrawer.js';
 import { SettingsDrawer, type SettingsTabKey } from './components/SettingsDrawer.js';
 import { Toolbar, type InteractionMode } from './components/Toolbar.js';
 import { DocumentTabBar } from './components/DocumentTabBar.js';
@@ -340,38 +336,21 @@ export const App: React.FC = () => {
   darkPaperRef.current = darkPaper;
   const [showToc, setShowToc] = useState(false);
   const [showAnnotations, setShowAnnotations] = useState(false);
-  const [showQaHub, setShowQaHub] = useState(false);
   const [showLitDrawer, setShowLitDrawer] = useState(false);
   const [showNativeTranslate, setShowNativeTranslate] = useState(false);
   const [activeLitItem, setActiveLitItem] = useState<LitItemDetail | null>(null);
   const fulltextIndexedDocRef = useRef<Set<string>>(new Set());
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
 
-  // Highlight / Area AI Multi-Turn Q&A State
-  const [qaSummaries, setQaSummaries] = useState<Record<string, QaThreadSummary>>({});
   const [qaSettings, setQaSettings] = useState<QaSettings | null>(null);
-  const qaSettingsRef = useRef<QaSettings | null>(null);
-  qaSettingsRef.current = qaSettings;
-  const lastQaRevisionRef = useRef<string>('');
   const [openCommentFloat, setOpenCommentFloat] = useState<{
     annotationId: string;
     anchor: { x: number; y: number };
   } | null>(null);
-  const [openQaFloat, setOpenQaFloat] = useState<{
-    annotationId: string;
-    anchor: { x: number; y: number };
-    snipDataUrl?: string;
-  } | null>(null);
-  const openQaFloatRef = useRef(openQaFloat);
-  openQaFloatRef.current = openQaFloat;
-  const [activeQaThread, setActiveQaThread] = useState<QaThread | null>(null);
-  const [qaAsking, setQaAsking] = useState(false);
-  const [qaRouteOverride, setQaRouteOverride] = useState<QaAskRouteMode | null>(null);
-  const pendingJumpQaAnnIdRef = useRef<string | null>(null);
   const [autoReload, setAutoReload] = useState(true);
   const [isReloading, setIsReloading] = useState(false);
   const isReloadingRef = useRef(false);
-  const lastHostFileRef = useRef<{ name: string; resourceUri: string } | null>(null);
+  const lastHostFileRef = useRef<NonNullable<OpenPdfToolResult['file']> | null>(null);
   const [cachedPreview, setCachedPreview] = useState<{
     dataUrl: string;
     name: string;
@@ -442,35 +421,37 @@ export const App: React.FC = () => {
   }, []);
 
   const copyTextToClipboard = useCallback(
-    async (text: string, successMsg = '已复制到剪贴板') => {
+    async (text: string, successMsg = '已复制到剪贴板', failureMsg = '复制失败，请重试') => {
       try {
         await bridge.copyText(text);
         showToast(successMsg);
         return true;
       } catch {
+        const previousFocus = document.activeElement;
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.pointerEvents = 'none';
+        document.body.appendChild(ta);
         let copied = false;
         try {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          ta.style.pointerEvents = 'none';
-          document.body.appendChild(ta);
           ta.select();
           copied = document.execCommand('copy');
-          document.body.removeChild(ta);
         } catch {
           copied = false;
+        } finally {
+          ta.remove();
+          if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
         }
-        showToast(copied ? successMsg : '自动复制受限，请手动按 Ctrl+C 复制');
+        showToast(copied ? successMsg : failureMsg);
         return copied;
       }
     },
     [bridge, showToast],
   );
 
-  // Push selected item(s) straight into Antigravity's chat context via updateModelContext without keeping
-  // any sticky bottom ComposerTray bar (which wouldn't know when user submits in host chat input).
+  // 直接更新 Antigravity 会话上下文，不在阅读器内保留待发送的引用。
   const pushContextToHost = useCallback(
     async (items: StagedChatItem[]): Promise<{ ok: boolean; degradedTextOnly?: boolean; error?: string }> => {
       const curCaps = bridge.getCapabilities();
@@ -479,15 +460,15 @@ export const App: React.FC = () => {
       }
       const blocks = buildModelContextBlocks(items, curCaps.supportsResourceLinks);
       try {
-        await bridge.updateModelContext(blocks);
-        return { ok: true };
+        if (await bridge.updateModelContext(blocks)) return { ok: true };
+        return { ok: false };
       } catch (err) {
         const hasResourceLink = blocks.some((b) => b.type === 'resource_link');
         if (hasResourceLink) {
           try {
             const textOnly = buildModelContextBlocks(items, false);
-            await bridge.updateModelContext(textOnly);
-            return { ok: true, degradedTextOnly: true };
+            if (await bridge.updateModelContext(textOnly)) return { ok: true, degradedTextOnly: true };
+            return { ok: false };
           } catch (retryErr) {
             const msg = retryErr instanceof Error ? retryErr.message : String(retryErr);
             console.warn('[PDF Reader] updateModelContext text-only fallback failed:', retryErr);
@@ -503,19 +484,19 @@ export const App: React.FC = () => {
   );
 
   const addStagedItem = useCallback(
-    async (item: StagedChatItem) => {
+    async (item: StagedChatItem, annotationSaved = false) => {
+      const prefix = annotationSaved ? '批注已保存。' : '';
       const res = await pushContextToHost([item]);
       if (res.ok) {
-        showToast(
-          res.degradedTextOnly
-            ? '已注入当前会话上下文（纯文本模式）'
-            : '已注入当前会话上下文',
-        );
-      } else if (res.error) {
-        await copyTextToClipboard(item.markdown, `上下文注入失败，已复制引用内容：${res.error}`);
-      } else {
-        await copyTextToClipboard(item.markdown, '当前未打开会话，已复制引用内容');
+        showToast(prefix + (res.degradedTextOnly ? '已注入当前会话上下文（纯文本模式）' : '已注入当前会话上下文'));
+        return true;
       }
+      const failure = res.error ? '插入会话失败，' : '';
+      return copyTextToClipboard(
+        item.markdown,
+        `${prefix}${failure}引用已复制，可切到会话按 Ctrl+V 粘贴`,
+        `${prefix}${failure}复制引用失败，请重试`,
+      );
     },
     [pushContextToHost, showToast, copyTextToClipboard],
   );
@@ -638,13 +619,11 @@ export const App: React.FC = () => {
     initialDarkPaper?: boolean;
     initialQuery?: string;
     initialAnnotations?: PdfAnnotation[];
-    initialQaSummaries?: Record<string, QaThreadSummary>;
     optimisticAnnotations?: PdfAnnotation[];
-    optimisticQaSummaries?: Record<string, QaThreadSummary>;
     docKey?: string;
     silentReload?: boolean;
     optimisticDocId?: string;
-    hostFile?: { name: string; resourceUri: string };
+    hostFile?: OpenPdfToolResult['file'];
     uploadKey?: string;
   }
 
@@ -714,14 +693,11 @@ export const App: React.FC = () => {
 
       if (!isSilent) {
         lastAnnotationsRevisionRef.current = '';
-        lastQaRevisionRef.current = '';
         setSearchMatches([]);
         setActiveMatchIdx(0);
         setDraft(null);
         setSelectedAnnotationId(null);
         setOpenCommentFloat(null);
-        setOpenQaFloat(null);
-        setActiveQaThread(null);
         setBackStack([]);
         setForwardStack([]);
         setOutline([]);
@@ -791,17 +767,11 @@ export const App: React.FC = () => {
       setPageDims(dims);
       if (meta.initialAnnotations !== undefined) {
         setAnnotations(meta.initialAnnotations);
-        setQaSummaries(meta.initialQaSummaries ?? {});
         if (!isPendingHash) {
           void runReanchorIfNeeded(doc, initialDocId, meta.initialAnnotations, seq, isSilent);
         }
       } else if (meta.optimisticAnnotations !== undefined) {
         setAnnotations(meta.optimisticAnnotations);
-        if (meta.optimisticQaSummaries) {
-          setQaSummaries(meta.optimisticQaSummaries);
-        }
-      } else if (meta.optimisticQaSummaries) {
-        setQaSummaries(meta.optimisticQaSummaries);
       }
 
       if (!isSilent) {
@@ -885,9 +855,6 @@ export const App: React.FC = () => {
             if (seq !== loadSeqRef.current) return;
             setDocMeta(reg.doc);
             setAnnotations(reg.annotations);
-            if (reg.qaSummaries) {
-              setQaSummaries(reg.qaSummaries);
-            }
             setRecentDocs(reg.recentDocs);
             void runReanchorIfNeeded(doc, reg.doc.docId, reg.annotations, seq, isSilent);
             if (reg.doc.path) {
@@ -1073,7 +1040,6 @@ export const App: React.FC = () => {
               initialDarkPaper: cachedOpened.doc.darkPaper,
               initialQuery,
               initialAnnotations: cachedOpened.annotations,
-              initialQaSummaries: cachedOpened.qaSummaries,
               docKey: cachedDocKey,
               silentReload: false,
             };
@@ -1084,7 +1050,6 @@ export const App: React.FC = () => {
                 .then((fresh) => {
                   if (seq !== loadSeqRef.current) return;
                   setAnnotations(fresh.annotations);
-                  setQaSummaries(fresh.qaSummaries ?? {});
                   setRecentDocs(fresh.recentDocs);
                   cacheHit.opened = fresh;
                 })
@@ -1145,7 +1110,6 @@ export const App: React.FC = () => {
           initialDarkPaper: opened.doc.darkPaper,
           initialQuery,
           initialAnnotations: opened.annotations,
-          initialQaSummaries: opened.qaSummaries,
           docKey,
           silentReload,
         };
@@ -1229,11 +1193,9 @@ export const App: React.FC = () => {
     [bridge, mountPdfBytes, mountPdfRange],
   );
 
-  // Open PDF delivered via Antigravity `file` entrypoint (`antigravity-file://...`)
-  // Fetches saved view-state hint in parallel for instant session-switch restoration, and
-  // automatically falls back to local chunked streaming if >10 MiB or expired after restart.
+  // 从原生编辑器或 Antigravity 文件资源打开 PDF。
   const openHostFileResource = useCallback(
-    async (fileInfo: { name: string; resourceUri: string }, silentReload = false) => {
+    async (fileInfo: NonNullable<OpenPdfToolResult['file']>, silentReload = false) => {
       const key = `file:${fileInfo.resourceUri}`;
       lastHostFileRef.current = fileInfo;
       if (!silentReload && inFlightKeyRef.current === key) return;
@@ -1258,30 +1220,33 @@ export const App: React.FC = () => {
           setLoadStatus({ label: `正在加载「${fileInfo.name}」...`, progress: 35 });
         }
 
-        // Fetch instant (<5ms) saved view-state hint, annotations & cached page snapshot in parallel with host PDF bytes!
-        const hintPromise = silentReload
-          ? Promise.resolve({
-              doc: null as PdfDocumentRecord | null,
-              previewDataUrl: null as string | null,
-              annotations: [] as PdfAnnotation[],
-              qaSummaries: {} as Record<string, QaThreadSummary>,
+        const bytesPromise = bridge.readHostFileResource(fileInfo.resourceUri);
+        const docId = fileInfo.docId;
+        // Orca 提供当前 PDF 字节的哈希。先登记文档，再开放批注。
+        const hintPromise = docId
+          ? bytesPromise.then(async (bytes) => {
+              const result = await bridge.registerOpaqueDoc({ docId, name: fileInfo.name, size: bytes.byteLength });
+              if (seq === loadSeqRef.current) setRecentDocs(result.recentDocs);
+              return result;
             })
-          : bridge.getDocHint(fileInfo.name).then((res) => {
-              if (seq === loadSeqRef.current && res.previewDataUrl) {
-                setCachedPreview({
-                  dataUrl: res.previewDataUrl,
-                  name: fileInfo.name,
-                  page: res.doc?.lastPage ?? 1,
-                  darkPaper: Boolean(res.doc?.darkPaper),
-                });
-              }
-              return res;
-            });
+          : silentReload
+            ? Promise.resolve({
+                doc: null,
+                annotations: [] as PdfAnnotation[],
+              })
+            : bridge.getDocHint(fileInfo.name).then((res) => {
+                if (seq === loadSeqRef.current && res.previewDataUrl) {
+                  setCachedPreview({
+                    dataUrl: res.previewDataUrl,
+                    name: fileInfo.name,
+                    page: res.doc?.lastPage ?? 1,
+                    darkPaper: Boolean(res.doc?.darkPaper),
+                  });
+                }
+                return res;
+              });
 
-        const [bytes, hintRes] = await Promise.all([
-          bridge.readHostFileResource(fileInfo.resourceUri),
-          hintPromise,
-        ]);
+        const [bytes, hintRes] = await Promise.all([bytesPromise, hintPromise]);
         if (seq !== loadSeqRef.current) return;
 
         const hint = hintRes.doc;
@@ -1289,7 +1254,8 @@ export const App: React.FC = () => {
         await mountPdfBytes(
           bytes,
           {
-            name: fileInfo.name,
+            name: hint?.name ?? fileInfo.name,
+            docId,
             path: hint?.path,
             size: bytes.byteLength,
             mtimeMs: hint?.mtimeMs,
@@ -1298,11 +1264,11 @@ export const App: React.FC = () => {
             initialScale: hint?.lastScale,
             initialFitWidth: hint?.fitWidth,
             initialDarkPaper: hint?.darkPaper,
-            optimisticAnnotations: sizeMatchesHint && hintRes.annotations.length > 0 ? hintRes.annotations : undefined,
-            optimisticQaSummaries: sizeMatchesHint ? hintRes.qaSummaries : undefined,
+            initialAnnotations: docId ? hintRes.annotations : undefined,
+            optimisticAnnotations: !docId && sizeMatchesHint && hintRes.annotations.length > 0 ? hintRes.annotations : undefined,
             docKey: key,
             silentReload,
-            optimisticDocId: sizeMatchesHint ? hint!.docId : undefined,
+            optimisticDocId: sizeMatchesHint ? hint?.docId : undefined,
             hostFile: fileInfo,
           },
           seq,
@@ -1720,7 +1686,7 @@ export const App: React.FC = () => {
         }
         if (nextCaps.connected && nextCaps.canCallServerTools) {
           window.setTimeout(() => {
-            void bridge.getQaSettings().then(setQaSettings).catch(() => {});
+            void bridge.getModelSettings().then(setQaSettings).catch(() => {});
           }, 1200);
         }
       },
@@ -2440,28 +2406,6 @@ export const App: React.FC = () => {
             showToast(`已同步最新批注（共 ${fresh.length} 条）`);
           }
         }
-
-        // Lightweight Q&A sync when AGY chat replies via `reply_pdf_qa`
-        const qaRevChanged = Boolean(
-          status.qaRevision &&
-            lastQaRevisionRef.current &&
-            status.qaRevision !== lastQaRevisionRef.current,
-        );
-        if (status.qaRevision) {
-          lastQaRevisionRef.current = status.qaRevision;
-        }
-        if (manual || qaRevChanged) {
-          const openFloat = openQaFloatRef.current;
-          const qaRes = await bridge.getQaThreads({
-            docId: meta.docId,
-            annotationId: openFloat?.annotationId,
-          });
-          setQaSummaries((prev) => ({ ...prev, ...qaRes.summaries }));
-          if (openFloat) {
-            const matched = qaRes.threads.find((t) => t.annotationId === openFloat.annotationId) ?? null;
-            setActiveQaThread(matched);
-          }
-        }
       } catch (err) {
         if (manual) {
           showToast(`刷新失败：${err instanceof Error ? err.message : String(err)}`);
@@ -2629,73 +2573,88 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  // Global keyboard shortcuts
+  const readingPdf = viewMode === 'reader' && Boolean(pdfDoc);
+  const readingMarkdown = viewMode === 'markdown' && Boolean(activeMarkdown);
+  const isOrcaHost = bridge.isOrcaHost;
+
+  const changeReaderZoom = useCallback((steps: number) => {
+    if (readingMarkdown) {
+      setMdScale((prev) => clamp(prev + steps * 0.1, 0.7, 1.8));
+    } else if (readingPdf) {
+      snapshotScrollAnchor(true);
+      setFitWidth(false);
+      setFitMode('manual');
+      setScale((prev) => clamp(prev + steps * 0.15, 0.45, 3.0));
+    }
+  }, [readingMarkdown, readingPdf, snapshotScrollAnchor]);
+
+  const applyPdfFitMode = useCallback((nextMode: 'width' | 'page') => {
+    snapshotScrollAnchor(true);
+    setFitMode(nextMode);
+    setFitWidth(true);
+    const viewport = viewportRef.current;
+    if (viewport && viewport.clientWidth >= 100) {
+      setScale(computeSpreadFitScale(
+        viewport.clientWidth, viewport.clientHeight, firstPageWidth, firstPageHeight,
+        pageLayout, nextMode, extraRotation,
+      ));
+    }
+  }, [snapshotScrollAnchor, firstPageWidth, firstPageHeight, pageLayout, extraRotation]);
+
+  const rotatePdfClockwise = useCallback(() => {
+    snapshotScrollAnchor(true);
+    setExtraRotation((prev) => normalizeRotationDeg(prev + 90));
+  }, [snapshotScrollAnchor]);
+
+  useLayoutEffect(() => {
+    const viewport = readingPdf ? viewportEl : readingMarkdown ? mdScrollRef.current : null;
+    if (!isOrcaHost && !viewport) return;
+    const surface = isOrcaHost ? window : viewport;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || event.altKey || event.metaKey || !event.cancelable) return;
+      // In Orca the wheel is hit-tested against the guest even when it has no keyboard focus.
+      // Cancel the browser's default zoom before checking whether to change the document scale.
+      if (event.defaultPrevented) return;
+      if (isOrcaHost) {
+        event.preventDefault();
+        if (!document.hasFocus()) return;
+      }
+      if (!viewport) return;
+      const { deltaMode, deltaY } = event;
+      if (!deltaY) return;
+      if (!isOrcaHost) event.preventDefault();
+      const unitsPerStep = deltaMode === WheelEvent.DOM_DELTA_LINE ? 3
+        : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 1 : 100;
+      changeReaderZoom(clamp(-deltaY / unitsPerStep, -1, 1));
+    };
+    const capture = isOrcaHost;
+    surface?.addEventListener('wheel', onWheel as EventListener, { capture, passive: false });
+    return () => surface?.removeEventListener('wheel', onWheel as EventListener, capture);
+  }, [viewportEl, readingPdf, readingMarkdown, changeReaderZoom, isOrcaHost]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT' ||
-        target?.isContentEditable;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const target = e.target;
+      const inInput = target instanceof HTMLElement && (
+        target.isContentEditable || Boolean(target.closest('input, textarea, select'))
+      );
+      const reading = readingPdf || readingMarkdown;
+      const command = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const orcaReaderZoom = isOrcaHost && (e.ctrlKey || e.metaKey) && e.altKey && !e.getModifierState('AltGraph');
+      const zoomCommand = command || orcaReaderZoom;
+      const key = e.key.toLowerCase();
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        if ((viewMode === 'reader' && pdfDoc) || (viewMode === 'markdown' && activeMarkdown)) {
-          e.preventDefault();
-          openSearchByUser();
-        }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
-        if (pdfDoc && viewMode === 'reader') {
-          e.preventDefault();
-          snapshotScrollAnchor(true);
-          setFitWidth(false);
-          setFitMode('manual');
-          setScale((s) => clamp(Number((s + 0.15).toFixed(2)), 0.45, 3.0));
-        } else if (activeMarkdown && viewMode === 'markdown') {
-          e.preventDefault();
-          setMdScale((s) => clamp(Number((s + 0.1).toFixed(2)), 0.7, 1.8));
-        }
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '-') {
-        if (pdfDoc && viewMode === 'reader') {
-          e.preventDefault();
-          snapshotScrollAnchor(true);
-          setFitWidth(false);
-          setFitMode('manual');
-          setScale((s) => clamp(Number((s - 0.15).toFixed(2)), 0.45, 3.0));
-        } else if (activeMarkdown && viewMode === 'markdown') {
-          e.preventDefault();
-          setMdScale((s) => clamp(Number((s - 0.1).toFixed(2)), 0.7, 1.8));
-        }
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
-        if (pdfDoc && viewMode === 'reader') {
-          e.preventDefault();
-          snapshotScrollAnchor(true);
-          setFitWidth(true);
-          setFitMode('width');
-        } else if (activeMarkdown && viewMode === 'markdown') {
-          e.preventDefault();
-          setMdScale(1.0);
-        }
-      } else if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r' && pdfDoc && viewMode === 'reader') {
+      if (reading && command && key === 'f') {
         e.preventDefault();
-        snapshotScrollAnchor(true);
-        setExtraRotation((prev) => normalizeRotationDeg(prev + 90));
-      } else if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'PageDown' || (e.key === 'ArrowRight' && pageLayout !== 'single')) && pdfDoc && viewMode === 'reader') {
-        e.preventDefault();
-        const nextP = stepPageForLayout(currentPageRef.current, 1, pdfDoc.numPages, pageLayout);
-        scrollToPage(nextP, 0, false, true);
-      } else if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'PageUp' || (e.key === 'ArrowLeft' && pageLayout !== 'single')) && pdfDoc && viewMode === 'reader') {
-        e.preventDefault();
-        const prevP = stepPageForLayout(currentPageRef.current, -1, pdfDoc.numPages, pageLayout);
-        scrollToPage(prevP, 0, false, true);
+        openSearchByUser();
       } else if (e.key === 'Escape') {
         if (hoverTranslation) {
           setHoverTranslation(null);
         } else if (settingsTab) {
           setSettingsTab(null);
-        } else if (openCommentFloat || openQaFloat) {
+        } else if (openCommentFloat) {
           setOpenCommentFloat(null);
-          setOpenQaFloat(null);
         } else if (draft) {
           setDraft(null);
           window.getSelection()?.removeAllRanges();
@@ -2704,24 +2663,56 @@ export const App: React.FC = () => {
         } else if (mode !== 'select') {
           setMode('select');
         }
-      } else if (e.altKey && e.key === 'ArrowLeft') {
+      } else if (inInput || draft || settingsTab) {
+        return;
+      } else if (reading && zoomCommand && (key === '=' || key === '+' || key === '-')) {
         e.preventDefault();
-        handleGoBack();
-      } else if (e.altKey && e.key === 'ArrowRight') {
+        changeReaderZoom(key === '-' ? -1 : 1);
+      } else if (reading && zoomCommand && key === '0') {
         e.preventDefault();
-        handleGoForward();
-      } else if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.altKey && e.key >= '1' && e.key <= '9') {
-        const idx = Number(e.key) - 1;
-        const targetTab = openTabsRef.current[idx];
-        if (targetTab) {
+        if (readingPdf) applyPdfFitMode('width');
+        else setMdScale(1);
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
           e.preventDefault();
-          void handleSelectTab(targetTab);
+          if (e.key === 'ArrowLeft') handleGoBack();
+          else handleGoForward();
+        } else if (e.key >= '1' && e.key <= '9') {
+          const targetTab = openTabsRef.current[Number(e.key) - 1];
+          if (targetTab) {
+            e.preventDefault();
+            void handleSelectTab(targetTab);
+          }
+        }
+      } else if (reading && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (key === 'home' || key === 'end') {
+          e.preventDefault();
+          if (readingPdf && pdfDoc) {
+            scrollToPage(key === 'home' ? 1 : pdfDoc.numPages, 0, false, true);
+          } else {
+            const viewport = mdScrollRef.current;
+            viewport?.scrollTo({ top: key === 'home' ? 0 : viewport.scrollHeight, behavior: 'smooth' });
+          }
+        } else if (readingPdf && pdfDoc && (key === 'pageup' || key === 'arrowleft' || key === 'pagedown' || key === 'arrowright')) {
+          e.preventDefault();
+          const direction = key === 'pageup' || key === 'arrowleft' ? -1 : 1;
+          const current = currentPageRef.current;
+          const next = stepPageForLayout(current, direction, pdfDoc.numPages, pageLayout);
+          if (next !== current) scrollToPage(next, 0, false, true);
+        } else if (readingPdf && key === 'r') {
+          e.preventDefault();
+          rotatePdfClockwise();
+        } else if (mode === 'select' && !e.repeat && (key === 'h' || key === 'u' || key === 's')) {
+          e.preventDefault();
+          setDefaultTextStyle(key === 'h' ? 'highlight' : key === 'u' ? 'underline' : 'strike');
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pdfDoc, activeMarkdown, viewMode, pageLayout, hoverTranslation, settingsTab, openCommentFloat, openQaFloat, draft, showSearch, mode, handleGoBack, handleGoForward, openSearchByUser, handleSelectTab, scrollToPage, snapshotScrollAnchor]);
+  }, [pdfDoc, readingPdf, readingMarkdown, pageLayout, hoverTranslation, settingsTab, openCommentFloat, draft,
+    showSearch, mode, handleGoBack, handleGoForward, openSearchByUser, handleSelectTab, scrollToPage,
+    changeReaderZoom, applyPdfFitMode, rotatePdfClockwise, isOrcaHost]);
 
   // Hyperlink handlers
   const handleOpenExternalUrl = useCallback(
@@ -2824,21 +2815,23 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [draft]);
 
+  const dismissAnnotationDraft = useCallback(() => {
+    setDraft(null);
+    setDraftComment('');
+    window.getSelection()?.removeAllRanges();
+  }, []);
+
   useEffect(() => {
     if (!draft) return;
     const handleOutsideMouseDown = (ev: MouseEvent) => {
       const target = ev.target as HTMLElement | null;
       if (target?.closest('.draft-minimal-popover')) return;
-      setDraft(null);
-      setDraftComment('');
-      window.getSelection()?.removeAllRanges();
+      dismissAnnotationDraft();
     };
     const handleEscapeKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && !ev.isComposing) {
         ev.preventDefault();
-        setDraft(null);
-        setDraftComment('');
-        window.getSelection()?.removeAllRanges();
+        dismissAnnotationDraft();
       }
     };
     window.addEventListener('mousedown', handleOutsideMouseDown, true);
@@ -2847,7 +2840,7 @@ export const App: React.FC = () => {
       window.removeEventListener('mousedown', handleOutsideMouseDown, true);
       window.removeEventListener('keydown', handleEscapeKey);
     };
-  }, [draft]);
+  }, [draft, dismissAnnotationDraft]);
 
   const saveDraftAnnotation = useCallback(
     async (
@@ -2855,6 +2848,11 @@ export const App: React.FC = () => {
     ) => {
       const targetDoc = activeTargetDocRef.current;
       if (!draft || !targetDoc || savingDraft) return;
+      const persist = bridge.getCapabilities().canCallServerTools;
+      if (persist && targetDoc.docId.startsWith('pending_')) {
+        showToast('正在识别文档，请稍后保存批注');
+        return;
+      }
       const color = options.color ?? draftColor;
       const style = options.style ?? draftStyle;
       const resolvedSection = targetDoc.kind === 'md' ? draft.section?.trim() || undefined : resolveEffectiveSection(draft.page, draft.section);
@@ -2862,7 +2860,7 @@ export const App: React.FC = () => {
       setSavingDraft(true);
       try {
         let saved: PdfAnnotation;
-        if (bridge.getCapabilities().canCallServerTools) {
+        if (persist) {
           saved = await bridge.saveAnnotation({
             docId: targetDoc.docId,
             page: draft.page,
@@ -2896,12 +2894,12 @@ export const App: React.FC = () => {
           };
         }
 
+        if (activeTargetDocRef.current?.docId !== targetDoc.docId) return saved;
         setAnnotations((prev) =>
-          [...prev, saved].sort((a, b) => a.page - b.page || a.createdAt.localeCompare(b.createdAt)),
+          [...prev.filter((annotation) => annotation.id !== saved.id), saved]
+            .sort((a, b) => a.page - b.page || a.createdAt.localeCompare(b.createdAt)),
         );
-        setDraft(null);
-        setDraftComment('');
-        window.getSelection()?.removeAllRanges();
+        dismissAnnotationDraft();
         if (mode !== 'select') setMode('select');
 
         if (options.alsoInsertToChat) {
@@ -2910,7 +2908,7 @@ export const App: React.FC = () => {
             docPath: targetDoc.path,
             annotation: saved,
           });
-          await addStagedItem(item);
+          await addStagedItem(item, true);
         } else {
           showToast('批注已保存');
         }
@@ -2922,177 +2920,26 @@ export const App: React.FC = () => {
         setSavingDraft(false);
       }
     },
-    [draft, savingDraft, draftColor, draftStyle, draftComment, bridge, mode, addStagedItem, showToast, resolveEffectiveSection],
-  );
-
-  // Open Comment and/or Multi-turn AI Q&A Floating Popovers for an existing annotation
-  const loadQaThreadForAnnotation = useCallback(
-    async (ann: PdfAnnotation) => {
-      if (!docMetaRef.current || !bridge.getCapabilities().canCallServerTools) {
-        setActiveQaThread(null);
-        return;
-      }
-      try {
-        const res = await bridge.getQaThreads({
-          docId: docMetaRef.current.docId,
-          annotationId: ann.id,
-        });
-        setQaSummaries((prev) => ({ ...prev, ...res.summaries }));
-        const thread = res.threads.find((t) => t.annotationId === ann.id) ?? null;
-        setActiveQaThread(thread);
-        if (res.snapshotDataUrl) {
-          setOpenQaFloat((prev) =>
-            prev && prev.annotationId === ann.id ? { ...prev, snipDataUrl: res.snapshotDataUrl || undefined } : prev,
-          );
-        }
-      } catch {
-        setActiveQaThread(null);
-      }
-    },
-    [bridge],
+    [draft, savingDraft, draftColor, draftStyle, draftComment, bridge, mode, addStagedItem, showToast, resolveEffectiveSection, dismissAnnotationDraft],
   );
 
   const openFloatingForAnnotation = useCallback(
-    (ann: PdfAnnotation, target: 'comment' | 'qa' | 'both', anchor: { x: number; y: number }, snipOverride?: string) => {
+    (ann: PdfAnnotation, anchor: { x: number; y: number }) => {
       setSelectedAnnotationId(ann.id);
-      if (target === 'comment') {
-        setOpenCommentFloat({ annotationId: ann.id, anchor });
-        setOpenQaFloat(null);
-      } else if (target === 'qa') {
-        setOpenCommentFloat(null);
-        setOpenQaFloat({ annotationId: ann.id, anchor, snipDataUrl: snipOverride });
-        void loadQaThreadForAnnotation(ann);
-      } else {
-        setOpenCommentFloat({ annotationId: ann.id, anchor });
-        setOpenQaFloat({ annotationId: ann.id, anchor, snipDataUrl: snipOverride });
-        void loadQaThreadForAnnotation(ann);
-      }
+      setOpenCommentFloat({ annotationId: ann.id, anchor });
     },
-    [loadQaThreadForAnnotation],
+    [],
   );
 
   const handleOpenAnnotationSidebar = useCallback(
     (ann: PdfAnnotation) => {
       snapshotScrollAnchor(true);
       setOpenCommentFloat(null);
-      setOpenQaFloat(null);
       setSelectedAnnotationId(ann.id);
-      setShowQaHub(false);
       setShowLitDrawer(false);
       setShowAnnotations(true);
     },
     [snapshotScrollAnchor],
-  );
-
-  const handleAskQaQuestion = useCallback(
-    async (ann: PdfAnnotation, question: string) => {
-      const meta = docMetaRef.current;
-      if (!meta || qaAsking) return;
-      const cleanQ = question.trim();
-      if (!cleanQ) return;
-
-      const curSettings = qaSettingsRef.current;
-      const activeProfile =
-        curSettings?.profiles.find((p) => p.id === curSettings.activeProfileId) ?? curSettings?.profiles[0] ?? null;
-      const effectiveMode: QaAskRouteMode = qaRouteOverride ?? curSettings?.askMode ?? 'auto';
-      const resolvedAction: 'agy_session' | 'custom_api' | 'record_only' =
-        effectiveMode === 'custom_api'
-          ? 'custom_api'
-          : effectiveMode === 'agy_session'
-            ? caps.canSendMessage
-              ? 'agy_session'
-              : 'record_only'
-            : caps.canSendMessage
-              ? 'agy_session'
-              : activeProfile
-                ? 'custom_api'
-                : 'record_only';
-
-      if (resolvedAction === 'custom_api' && !activeProfile) {
-        showToast('尚未配置自定义模型，请点击悬浮窗右上角 ⚙️ 添加模型配置');
-        return;
-      }
-
-      setQaAsking(true);
-      try {
-        if (!bridge.getCapabilities().canCallServerTools) {
-          showToast('当前离线预览模式无法连接本地问答数据库');
-          return;
-        }
-
-        const priorMessages = activeQaThread?.annotationId === ann.id ? activeQaThread.messages : [];
-        const res = await bridge.askQa({
-          docId: meta.docId,
-          docName: meta.name,
-          docPath: meta.path,
-          annotationId: ann.id,
-          page: ann.page,
-          quote: ann.quote,
-          context: ann.context,
-          section: resolveEffectiveSection(ann.page, ann.section),
-          hasSnapshot: ann.hasSnapshot,
-          question: cleanQ,
-          mode: resolvedAction,
-          profileId: activeProfile?.id,
-        });
-        setActiveQaThread(res.thread);
-        if (res.summary) {
-          const summary = res.summary;
-          setQaSummaries((prev) => ({ ...prev, [ann.id]: summary }));
-        }
-
-        if (resolvedAction === 'agy_session') {
-          const item = createAnnotationChatItem({
-            docName: meta.name,
-            docPath: meta.path,
-            annotation: ann,
-          });
-          const attachedTempSnapshot = Boolean(
-            ann.hasSnapshot && caps.canUpdateModelContext && caps.supportsResourceLinks,
-          );
-          if (attachedTempSnapshot) {
-            await pushContextToHost([item]);
-          }
-
-          const historyTurns = priorMessages
-            .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
-            .slice(-6)
-            .map((m) => `- ${m.role === 'user' ? '我' : 'AI'}：${m.content.trim()}`)
-            .join('\n');
-
-          const promptParts = [
-            item.markdown,
-            historyTurns ? `\n此前针对该位置的问答上下文：\n${historyTurns}` : '',
-            `\n**我的提问**：${cleanQ}`,
-            `\n[PDF-QA docId="${meta.docId}" annotationId="${ann.id}"] 请解答上述问题，同时调用 \`reply_pdf_qa\`（参数 docId="${meta.docId}", annotationId="${ann.id}", answer=你的完整解答）将回答同步写入该高亮位置的悬浮问答窗与默认库。`,
-          ].filter(Boolean);
-
-          const ok = await bridge.sendMessage(promptParts.join('\n'));
-          if (ok && attachedTempSnapshot) {
-            await pushContextToHost([]);
-          }
-          showToast(ok ? '已发送至当前会话，回答将自动同步回悬浮窗' : '发送会话失败，已保存在默认问答库');
-        } else if (resolvedAction === 'record_only') {
-          showToast('当前无绑定会话且未配置自定义模型，问题已记录到默认问答库');
-        } else if (res.assistantMessage?.status === 'error') {
-          showToast(`模型请求出错：${res.assistantMessage.errorText}`);
-        }
-      } catch (err) {
-        showToast(`提问失败：${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        setQaAsking(false);
-      }
-    },
-    [
-      qaAsking,
-      qaRouteOverride,
-      caps,
-      bridge,
-      activeQaThread,
-      resolveEffectiveSection,
-      pushContextToHost,
-      showToast,
-    ],
   );
 
   const insertDraftOnlyToChat = useCallback(async () => {
@@ -3109,47 +2956,8 @@ export const App: React.FC = () => {
       section: targetDoc.kind === 'md' ? draft.section?.trim() || undefined : resolveEffectiveSection(draft.page, draft.section),
       comment: draftComment,
     });
-    await addStagedItem(item);
-    setDraft(null);
-    setDraftComment('');
-    window.getSelection()?.removeAllRanges();
-  }, [draft, draftComment, resolveEffectiveSection, addStagedItem]);
-
-  const handleJumpToQaThread = useCallback(
-    async (thread: QaThread) => {
-      if (docMetaRef.current?.docId === thread.docId) {
-        scrollToPage(thread.page, 0.1, true, false);
-        const matchedAnn = annotationsRef.current.find((a) => a.id === thread.annotationId);
-        if (matchedAnn) {
-          openFloatingForAnnotation(matchedAnn, 'qa', {
-            x: Math.round(window.innerWidth * 0.48),
-            y: Math.round(window.innerHeight * 0.25),
-          });
-        }
-        return;
-      }
-      if (thread.docPath) {
-        pendingJumpQaAnnIdRef.current = thread.annotationId;
-        await openLocalPath(thread.docPath, thread.page);
-      } else {
-        showToast(`未记录「${thread.docName}」的本地路径，请先打开该 PDF 文件`);
-      }
-    },
-    [scrollToPage, openFloatingForAnnotation, openLocalPath, showToast],
-  );
-
-  // Automatically open target annotation Q&A popover after jumping from another PDF via QaHubDrawer
-  useEffect(() => {
-    const targetAnnId = pendingJumpQaAnnIdRef.current;
-    if (!targetAnnId || viewMode !== 'reader' || annotations.length === 0) return;
-    const hit = annotations.find((a) => a.id === targetAnnId);
-    if (!hit) return;
-    pendingJumpQaAnnIdRef.current = null;
-    openFloatingForAnnotation(hit, 'qa', {
-      x: Math.round(window.innerWidth * 0.48),
-      y: Math.round(window.innerHeight * 0.25),
-    });
-  }, [annotations, viewMode, openFloatingForAnnotation]);
+    if (await addStagedItem(item)) dismissAnnotationDraft();
+  }, [draft, draftComment, resolveEffectiveSection, addStagedItem, dismissAnnotationDraft]);
 
   const handleUpdateAnnotation = useCallback(
     async (
@@ -3671,7 +3479,6 @@ export const App: React.FC = () => {
         if (!opts?.preserveScroll) {
           cancelInFlightLoad();
           setOpenCommentFloat(null);
-          setOpenQaFloat(null);
           setDraft(null);
           setHoverTranslation(null);
           setMdSearchMatches([]);
@@ -3748,7 +3555,7 @@ export const App: React.FC = () => {
   }, [mdPath, scheduleSaveOpenTabs]);
 
   const openMdAnnotation = useCallback((ann: PdfAnnotation, anchor: { x: number; y: number }) => {
-    openFloatingForAnnotation(ann, 'comment', anchor);
+    openFloatingForAnnotation(ann, anchor);
   }, [openFloatingForAnnotation]);
   const openMdRelativeDoc = useCallback((path: string, kind: 'pdf' | 'md') => {
     if (kind === 'pdf') void openPdfWithPref(path);
@@ -3760,7 +3567,7 @@ export const App: React.FC = () => {
   }, []);
   const closeMdToc = useCallback(() => setShowToc(false), []);
   const closeMdBilingual = useCallback(() => setMdShowBilingual(false), []);
-  const openMdSettings = useCallback(() => setSettingsTab('qa'), []);
+  const openMdSettings = useCallback(() => setSettingsTab('model'), []);
   const insertMdToChat = useCallback((markdown: string, label: string) => {
     const target = activeTargetDocRef.current;
     if (target?.kind !== 'md') return;
@@ -3831,8 +3638,6 @@ export const App: React.FC = () => {
         showToc={showToc}
         hasToc={viewMode === 'markdown' ? mdHeadings.length > 0 : outline.length > 0}
         showAnnotations={showAnnotations}
-        showQaHub={showQaHub}
-        qaCount={Object.keys(qaSummaries).length}
         hasLitItem={viewMode === 'reader' && Boolean(activeLitItem)}
         showLitDrawer={showLitDrawer}
         showBilingual={viewMode === 'markdown' ? mdShowBilingual : showNativeTranslate}
@@ -3848,6 +3653,7 @@ export const App: React.FC = () => {
         caps={caps}
         hideDocTitle={showTabBar || entrySurface === 'file'}
         hideLibraryBtn={showTabBar}
+        useOrcaZoomKeys={isOrcaHost}
         onOpenLibrary={() => {
           setCachedPreview(null);
           setViewMode((v) => {
@@ -3873,21 +3679,6 @@ export const App: React.FC = () => {
             const next = !v;
             if (next) {
               setShowLitDrawer(false);
-              setShowQaHub(false);
-              setShowNativeTranslate(false);
-              setMdShowBilingual(false);
-              setSettingsTab(null);
-            }
-            return next;
-          });
-        }}
-        onToggleQaHub={() => {
-          if (viewMode === 'reader') snapshotScrollAnchor(true);
-          setShowQaHub((v) => {
-            const next = !v;
-            if (next) {
-              setShowAnnotations(false);
-              setShowLitDrawer(false);
               setShowNativeTranslate(false);
               setMdShowBilingual(false);
               setSettingsTab(null);
@@ -3901,7 +3692,6 @@ export const App: React.FC = () => {
             const next = !v;
             if (next) {
               setShowAnnotations(false);
-              setShowQaHub(false);
               setShowNativeTranslate(false);
               setSettingsTab(null);
             }
@@ -3914,7 +3704,6 @@ export const App: React.FC = () => {
               const next = !v;
               if (next) {
                 setShowAnnotations(false);
-                setShowQaHub(false);
                 setSettingsTab(null);
               }
               return next;
@@ -3927,7 +3716,6 @@ export const App: React.FC = () => {
             if (next) {
               setShowAnnotations(false);
               setShowLitDrawer(false);
-              setShowQaHub(false);
               setSettingsTab(null);
             }
             return next;
@@ -3948,7 +3736,6 @@ export const App: React.FC = () => {
             if (prev) return null;
             setShowAnnotations(false);
             setShowLitDrawer(false);
-            setShowQaHub(false);
             setShowNativeTranslate(false);
             setMdShowBilingual(false);
             return viewMode === 'library' ? 'library' : 'reading';
@@ -3958,30 +3745,8 @@ export const App: React.FC = () => {
           snapshotScrollAnchor(true);
           setPageLayout((prev) => (prev === 'single' ? 'double' : prev === 'double' ? 'double-cover' : 'single'));
         }}
-        onCycleFitMode={() => {
-          snapshotScrollAnchor(true);
-          const nextMode: PdfFitMode = !fitWidth ? 'width' : fitMode === 'width' ? 'page' : 'width';
-          setFitMode(nextMode);
-          setFitWidth(true);
-          const vp = viewportRef.current;
-          if (vp && vp.clientWidth >= 100) {
-            setScale(
-              computeSpreadFitScale(
-                vp.clientWidth,
-                vp.clientHeight,
-                firstPageWidth,
-                firstPageHeight,
-                pageLayout,
-                nextMode,
-                extraRotation,
-              ),
-            );
-          }
-        }}
-        onRotateCw={() => {
-          snapshotScrollAnchor(true);
-          setExtraRotation((prev) => normalizeRotationDeg(prev + 90));
-        }}
+        onCycleFitMode={() => applyPdfFitMode(!fitWidth || fitMode !== 'width' ? 'width' : 'page')}
+        onRotateCw={rotatePdfClockwise}
         onOpenLinkedPdf={(pdfPath) => {
           void openPdfWithPref(pdfPath, 1);
         }}
@@ -4007,49 +3772,16 @@ export const App: React.FC = () => {
         onGoBack={handleGoBack}
         onGoForward={handleGoForward}
         onJumpPage={(p) => scrollToPage(p, 0, false, true)}
-        onZoomIn={() => {
-          if (viewMode === 'markdown') {
-            setMdScale((s) => clamp(Number((s + 0.1).toFixed(2)), 0.7, 1.8));
-            return;
-          }
-          snapshotScrollAnchor(true);
-          setFitWidth(false);
-          setFitMode('manual');
-          setScale((s) => clamp(Number((s + 0.15).toFixed(2)), 0.45, 3.0));
-        }}
-        onZoomOut={() => {
-          if (viewMode === 'markdown') {
-            setMdScale((s) => clamp(Number((s - 0.1).toFixed(2)), 0.7, 1.8));
-            return;
-          }
-          snapshotScrollAnchor(true);
-          setFitWidth(false);
-          setFitMode('manual');
-          setScale((s) => clamp(Number((s - 0.15).toFixed(2)), 0.45, 3.0));
-        }}
+        onZoomIn={() => changeReaderZoom(1)}
+        onZoomOut={() => changeReaderZoom(-1)}
         onToggleFitWidth={() => {
-          snapshotScrollAnchor(true);
           if (fitWidth) {
+            snapshotScrollAnchor(true);
             setFitWidth(false);
             setFitMode('manual');
-            setScale(1.0);
+            setScale(1);
           } else {
-            setFitWidth(true);
-            setFitMode('width');
-            const vp = viewportRef.current;
-            if (vp && vp.clientWidth >= 100) {
-              setScale(
-                computeSpreadFitScale(
-                  vp.clientWidth,
-                  vp.clientHeight,
-                  firstPageWidth,
-                  firstPageHeight,
-                  pageLayout,
-                  'width',
-                  extraRotation,
-                ),
-              );
-            }
+            applyPdfFitMode('width');
           }
         }}
         onSetMode={(nextMode) => {
@@ -4149,7 +3881,6 @@ export const App: React.FC = () => {
           if (viewMode === 'markdown' && (e.target as HTMLElement | null)?.closest('.md-viewer-body')) {
             setHoverTranslation(null);
             setOpenCommentFloat(null);
-            setOpenQaFloat(null);
           }
         }}
       >
@@ -4303,12 +4034,7 @@ export const App: React.FC = () => {
               }}
               onClick={() => {
                 setHoverTranslation(null);
-                if (draft && !window.getSelection()?.toString().trim()) {
-                  setDraft(null);
-                  setDraftComment('');
-                }
                 setOpenCommentFloat(null);
-                setOpenQaFloat(null);
               }}
             >
               {buildPageSpreads(pageDims.length, pageLayout).map((pair, spreadIdx) => {
@@ -4333,7 +4059,6 @@ export const App: React.FC = () => {
                       allowRender={firstPagePainted || pNum === initialTargetPage}
                       previewDataUrl={cachedPreview && pNum === cachedPreview.page ? cachedPreview.dataUrl : undefined}
                       annotations={annotationsByPage.get(pNum) ?? []}
-                      qaSummaries={qaSummaries}
                       selectedAnnotationId={selectedAnnotationId}
                       searchHighlights={searchByPage.get(pNum) ?? []}
                       activeSearchMatchIndex={activeMatchIdx}
@@ -4458,24 +4183,26 @@ export const App: React.FC = () => {
             }}
             onSelectAnnotation={(ann) => {
               setSelectedAnnotationId(ann.id);
+              const flash = ann.style !== 'underline';
               if (viewMode === 'markdown') {
                 const container = mdScrollRef.current;
                 if (container) {
                   setMdBackStack((s) => [...s.slice(-24), container.scrollTop]);
                   setMdForwardStack([]);
                   setMdShowRaw(false);
-                  setMdJumpFlashAnnId(ann.id);
+                  setMdJumpFlashAnnId(flash ? ann.id : null);
                   window.requestAnimationFrame(() => {
                     const target = container.querySelector(`[data-ann-id="${CSS.escape(ann.id)}"]`) ??
                       container.querySelector(`[data-md-block-idx="${Math.max(0, ann.page - 1)}"]`);
                     if (target) scrollToMarkdownTarget(target, 'center');
                   });
-                  window.setTimeout(() => setMdJumpFlashAnnId(cur => cur === ann.id ? null : cur), 1600);
+                  if (flash) window.setTimeout(() => setMdJumpFlashAnnId(cur => cur === ann.id ? null : cur), 1600);
                 }
                 return;
               }
+              if (!flash) setJumpFlash(null);
               const topY = ann.rects[0]?.y ?? 0.05;
-              scrollToPage(ann.page, topY, true, false);
+              scrollToPage(ann.page, topY, flash, false);
             }}
             onUpdateAnnotation={handleUpdateAnnotation}
             onAddReply={handleAddReply}
@@ -4489,12 +4216,6 @@ export const App: React.FC = () => {
               });
               void addStagedItem(item);
             }}
-            onOpenQaFloat={(ann) => {
-              openFloatingForAnnotation(ann, 'qa', {
-                x: Math.round(window.innerWidth * 0.45),
-                y: Math.round(window.innerHeight * 0.25),
-              });
-            }}
             onCopyAnnotation={(ann) => {
               const item = createAnnotationChatItem({
                 docName: activeTargetDoc.name,
@@ -4502,30 +4223,6 @@ export const App: React.FC = () => {
                 annotation: ann,
               });
               void copyTextToClipboard(item.markdown, '已复制批注引用（可直接 Ctrl+V 粘贴到任意对话）');
-            }}
-            onSendAnnotation={async (ann) => {
-              try {
-                const item = createAnnotationChatItem({
-                  docName: activeTargetDoc.name,
-                  docPath: activeTargetDoc.path,
-                  annotation: ann,
-                });
-                const attachedTempSnapshot = Boolean(
-                  ann.hasSnapshot && caps.canUpdateModelContext && caps.supportsResourceLinks,
-                );
-                if (attachedTempSnapshot) {
-                  await pushContextToHost([item]);
-                }
-                const ok = await bridge.sendMessage(
-                  `${item.markdown}\n\n请帮我结合这段文档内容和我的批注进行分析解答。`,
-                );
-                if (ok && attachedTempSnapshot) {
-                  await pushContextToHost([]);
-                }
-                showToast(ok ? '已直接发送到对话' : '发送失败（当前视图不支持直接发消息）');
-              } catch (err) {
-                showToast(`发送失败：${err instanceof Error ? err.message : String(err)}`);
-              }
             }}
             onInsertAll={() => {
               if (openAnnotations.length === 0) {
@@ -4566,25 +4263,6 @@ export const App: React.FC = () => {
           />
         )}
 
-        {showQaHub && (
-          <QaHubDrawer
-            bridge={bridge}
-            currentDocId={activeTargetDoc?.docId}
-            currentDocName={activeTargetDoc?.name}
-            settings={qaSettings}
-            onOpenSettings={() => {
-              setShowQaHub(false);
-              setSettingsTab('qa');
-            }}
-            onJumpToThread={(t) => void handleJumpToQaThread(t)}
-            onClose={() => {
-              snapshotScrollAnchor(true);
-              setShowQaHub(false);
-            }}
-            onShowToast={showToast}
-          />
-        )}
-
         {settingsTab && (
           <SettingsDrawer
             bridge={bridge}
@@ -4613,7 +4291,7 @@ export const App: React.FC = () => {
         {toast && <div className="toast">{toast}</div>}
       </div>
 
-      {/* Dual Independent Floating Popovers (Comment 💬 & Multi-Turn AI Q&A ✨) */}
+      {/* 批注评论浮窗 */}
       {(viewMode === 'reader' || viewMode === 'markdown') && activeTargetDoc && openCommentFloat && (() => {
         const ann = annotations.find((a) => a.id === openCommentFloat.annotationId);
         if (!ann) return null;
@@ -4621,17 +4299,12 @@ export const App: React.FC = () => {
           <CommentFloatingPopover
             annotation={ann}
             anchor={openCommentFloat.anchor}
-            dualMode={Boolean(openQaFloat && openQaFloat.annotationId === ann.id)}
             caps={caps}
             onClose={() => {
               setOpenCommentFloat(null);
-              if (!openQaFloat && !showAnnotations) setSelectedAnnotationId(null);
+              if (!showAnnotations) setSelectedAnnotationId(null);
             }}
             onOpenSidebar={handleOpenAnnotationSidebar}
-            onOpenQaAlso={() => {
-              setOpenQaFloat({ annotationId: ann.id, anchor: openCommentFloat.anchor });
-              void loadQaThreadForAnnotation(ann);
-            }}
             onUpdateAnnotation={handleUpdateAnnotation}
             onAddReply={handleAddReply}
             onDeleteAnnotation={handleDeleteAnnotation}
@@ -4651,78 +4324,6 @@ export const App: React.FC = () => {
               });
               void copyTextToClipboard(item.markdown, '已复制批注引用（可直接粘贴到任意对话）');
             }}
-          />
-        );
-      })()}
-
-      {viewMode === 'reader' && docMeta && openQaFloat && (() => {
-        const ann = annotations.find((a) => a.id === openQaFloat.annotationId);
-        if (!ann) return null;
-        const thread = activeQaThread?.annotationId === ann.id ? activeQaThread : null;
-        return (
-          <QaFloatingPopover
-            docId={docMeta.docId}
-            annotation={ann}
-            thread={thread}
-            snapshotDataUrl={openQaFloat.snipDataUrl}
-            anchor={openQaFloat.anchor}
-            dualMode={Boolean(openCommentFloat && openCommentFloat.annotationId === ann.id)}
-            asking={qaAsking}
-            caps={caps}
-            qaSettings={qaSettings}
-            routeOverride={qaRouteOverride}
-            onChangeRouteOverride={setQaRouteOverride}
-            onAskQuestion={(q) => handleAskQaQuestion(ann, q)}
-            onDeleteMessage={async (messageId) => {
-              const res = await bridge.deleteQaMessage({
-                docId: docMeta.docId,
-                annotationId: ann.id,
-                messageId,
-              });
-              setActiveQaThread(res.thread);
-              setQaSummaries(res.summaries);
-            }}
-            onClearThread={async () => {
-              const res = await bridge.deleteQaMessage({
-                docId: docMeta.docId,
-                annotationId: ann.id,
-              });
-              setActiveQaThread(null);
-              setQaSummaries(res.summaries);
-              showToast('已清空该处多轮 AI 问答记录');
-            }}
-            onOpenSettings={() => {
-              setShowAnnotations(false);
-              setShowLitDrawer(false);
-              setShowQaHub(false);
-              setSettingsTab('qa');
-            }}
-            onOpenSidebar={handleOpenAnnotationSidebar}
-            onInsertThreadToChat={(t) => {
-              const transcript = t.messages
-                .map((m) => `**${m.role === 'user' ? '我' : m.model || 'AI'}**：${m.content}`)
-                .join('\n\n');
-              const markdown = `📄 ${t.docName}（第 ${t.page} 页）\n${t.quote ? `> ${t.quote}\n\n` : ''}${transcript}`;
-              void addStagedItem({
-                id: `qa_${t.id}_${t.messages.length}`,
-                kind: 'annotation',
-                docId: t.docId,
-                docName: t.docName,
-                docPath: t.docPath,
-                page: t.page,
-                quote: t.quote,
-                label: `AI问答 p.${t.page}`,
-                markdown,
-              });
-            }}
-            onCopyThread={(t) => {
-              const transcript = t.messages
-                .map((m) => `${m.role === 'user' ? '【问】' : `【${m.model || 'AI'}】`}\n${m.content}`)
-                .join('\n\n');
-              const txt = `${t.docName} · 第 ${t.page} 页\n${t.quote ? `摘录：${t.quote}\n\n` : ''}${transcript}`;
-              void copyTextToClipboard(txt, '已复制本处全部多轮 AI 问答记录');
-            }}
-            onClose={() => setOpenQaFloat(null)}
           />
         );
       })()}
@@ -4787,9 +4388,7 @@ export const App: React.FC = () => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Escape') {
                   e.preventDefault();
-                  setDraft(null);
-                  setDraftComment('');
-                  window.getSelection()?.removeAllRanges();
+                  dismissAnnotationDraft();
                   return;
                 }
                 if (e.key === 'Enter') {
@@ -4807,8 +4406,8 @@ export const App: React.FC = () => {
           </div>
           <div className="draft-kbd-hints">
             <span><b>Enter</b> 保存</span>
-            <span><b>Ctrl+Enter</b> 保存并插入</span>
-            <span><b>Shift+Enter</b> 仅插入</span>
+            <span><b>Ctrl+Enter</b> {caps.canUpdateModelContext ? '保存并插入' : '保存并复制'}</span>
+            <span><b>Shift+Enter</b> {caps.canUpdateModelContext ? '仅插入' : '仅复制'}</span>
             <span><b>Esc</b> 取消</span>
           </div>
         </div>

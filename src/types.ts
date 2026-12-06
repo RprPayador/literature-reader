@@ -71,7 +71,6 @@ export interface FileWatchStatus {
   ready: boolean;
   annotationCount: number;
   annotationsRevision?: string;
-  qaRevision?: string;
 }
 
 export interface WorkspacePdfEntry {
@@ -176,6 +175,7 @@ export interface OpenPdfToolResult {
   file?: {
     name: string;
     resourceUri: string;
+    docId?: string;
   };
 }
 
@@ -382,16 +382,10 @@ export interface LitImportZoteroResult {
 }
 
 // ============================================================================
-// Highlight / Box AI Q&A Thread & Configurable Database Types
+// Translation Model Settings
 // ============================================================================
 
 export type QaProviderType = 'openai-compatible' | 'gemini' | 'anthropic';
-
-export type QaAskRouteMode = 'auto' | 'agy_session' | 'custom_api';
-
-export type QaMessageSourceMode = 'agy_chat' | 'custom_api' | 'manual';
-
-export type QaMessageStatus = 'done' | 'pending_reply' | 'error';
 
 export interface QaModelProfile {
   id: string;
@@ -405,58 +399,10 @@ export interface QaModelProfile {
 }
 
 export interface QaSettings {
-  /** Custom path to SQLite Q&A database file; empty means default under PLUGIN_DATA/qa-history.sqlite */
-  qaDbPath?: string;
-  /** Resolved effective SQLite file path (read-only informational field returned by server) */
-  resolvedDbPath?: string;
-  askMode: QaAskRouteMode;
   activeProfileId?: string;
-  /** Default academic assistant system prompt applied when profile omits one */
+  /** Default system prompt for model connection tests */
   defaultSystemPrompt?: string;
   profiles: QaModelProfile[];
-}
-
-export interface QaMessage {
-  id: string;
-  threadId: string;
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  model?: string;
-  sourceMode: QaMessageSourceMode;
-  status: QaMessageStatus;
-  errorText?: string;
-  createdAt: string;
-}
-
-export interface QaThread {
-  id: string;
-  docId: string;
-  docName: string;
-  docPath?: string;
-  annotationId: string;
-  page: number;
-  quote?: string;
-  context?: string;
-  section?: string;
-  hasSnapshot?: boolean;
-  sessionScope: 'agy_session' | 'custom_api' | 'default_db';
-  sessionLabel: string;
-  title: string;
-  model?: string;
-  status: 'active' | 'archived';
-  createdAt: string;
-  updatedAt: string;
-  messages: QaMessage[];
-}
-
-export interface QaThreadSummary {
-  annotationId: string;
-  threadId: string;
-  messageCount: number;
-  pendingCount: number;
-  lastRole?: 'user' | 'assistant' | 'system';
-  lastSnippet?: string;
-  updatedAt: string;
 }
 
 // ============================================================================

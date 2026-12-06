@@ -163,3 +163,39 @@ export function mergeLineRects(raw: NormalizedRect[]): NormalizedRect[] {
 
   return result;
 }
+
+/** 给 PDF 高亮留出行间空隙，保留批注原本的锚点。 */
+export function fitHighlightRects(rects: NormalizedRect[]): NormalizedRect[] {
+  const bounds = rects.map((rect) => {
+    const inset = rect.h * 0.06;
+    return { top: rect.y + inset, bottom: rect.y + rect.h - inset };
+  });
+  const lines = rects.map((rect, index) => ({
+    rect,
+    index,
+    center: rect.y + rect.h / 2,
+    ...bounds[index],
+  })).sort((a, b) => a.top - b.top);
+
+  for (let i = 0; i < lines.length; i++) {
+    const a = lines[i];
+    for (let j = i + 1; j < lines.length && lines[j].top < a.bottom; j++) {
+      const b = lines[j];
+      if (a.rect.x + a.rect.w <= b.rect.x || b.rect.x + b.rect.w <= a.rect.x) continue;
+      const lineHeight = Math.min(a.rect.h, b.rect.h);
+      // 同一行里各字形的中心略有偏移，保留这类高亮各自的范围。
+      if (Math.abs(a.center - b.center) < lineHeight * 0.45) continue;
+
+      const [upper, lower] = a.center < b.center ? [a, b] : [b, a];
+      const gap = lineHeight * 0.08;
+      const divider = Math.max(upper.center + gap, Math.min(lower.center - gap, (upper.bottom + lower.top) / 2));
+      bounds[upper.index].bottom = Math.min(bounds[upper.index].bottom, divider - gap / 2);
+      bounds[lower.index].top = Math.max(bounds[lower.index].top, divider + gap / 2);
+    }
+  }
+
+  return rects.map((rect, index) => {
+    const { top, bottom } = bounds[index];
+    return { ...rect, y: top, h: bottom - top };
+  });
+}

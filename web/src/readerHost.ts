@@ -4,13 +4,14 @@ import { computeDocId } from './pdfEngine.js';
 export type HostTheme = 'light' | 'dark';
 
 export interface ReaderHost {
+  kind?: 'orca';
   bootstrap(): Promise<OpenPdfToolResult>;
   callTool(name: string, args: Record<string, unknown>): Promise<unknown>;
   openLink(url: string): Promise<boolean>;
   theme(): Promise<HostTheme>;
   onThemeChange?(handler: (theme: HostTheme) => void): void;
   onOpenFile?(handler: (path: string) => void): void;
-  onDocument?(handler: (file: { name: string; resourceUri: string }) => void): void;
+  onDocument?(handler: (file: NonNullable<OpenPdfToolResult['file']>) => void): void;
   readFileResource?(uri: string): Promise<Uint8Array>;
   copyText?(text: string): Promise<void>;
 }
@@ -29,8 +30,13 @@ function createOrcaHost(frame: OrcaFrame): ReaderHost {
   let resourceUri: string | undefined;
   let documentChange = 0;
   return {
+    kind: 'orca',
     bootstrap: () => frame.plugin.request('reader.bootstrap', { editor: Boolean(frame.document) }) as Promise<OpenPdfToolResult>,
-    callTool: (name, args) => frame.plugin.request('reader.call', { name, args }, { timeoutMs: 120_000 }),
+    // Orca 只接受 JSON 值。按 MCP 的 JSON 序列化规则省略未赋值的可选字段。
+    callTool: (name, args) => frame.plugin.request('reader.call', {
+      name,
+      args: JSON.parse(JSON.stringify(args)),
+    }, { timeoutMs: 120_000 }),
     openLink: async url => Boolean((await frame.shell?.openExternal(url))?.opened),
     theme: async () => document.documentElement.classList.contains('dark') ? 'dark' : 'light',
     onThemeChange: handler => { frame.on('theme', ({ colorScheme }) => handler(colorScheme)); },
@@ -43,7 +49,7 @@ function createOrcaHost(frame: OrcaFrame): ReaderHost {
         if (change !== documentChange) return;
         documentBytes = bytes;
         resourceUri = `orca-pdf://${id}/${version}`;
-        handler({ name: `PDF-${id}.pdf`, resourceUri });
+        handler({ name: `PDF-${id}.pdf`, resourceUri, docId: id });
       });
     } : undefined,
     async readFileResource(uri) {

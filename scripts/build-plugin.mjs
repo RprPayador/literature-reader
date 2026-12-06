@@ -10,6 +10,8 @@ const installTarget = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'p
 
 function copyRecursive(src, dest) {
   if (!fs.existsSync(src)) return;
+  const base = path.basename(src);
+  if (base === '__pycache__' || base.endsWith('.pyc') || base.endsWith('.pyo')) return;
   const stat = fs.statSync(src);
   if (stat.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });

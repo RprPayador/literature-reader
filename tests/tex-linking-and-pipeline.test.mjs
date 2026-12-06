@@ -188,7 +188,7 @@ test('tex_pipeline.py builds 2016_Zhu across keep, annotate, and redraw modes cl
 
 test('TexTranslationStore + LibraryStore maintain coexisting builds, sibling backfill, and symmetrical linking', async () => {
   const { PdfStore } = await loadTsModule('src/store.ts');
-  const { QaStore } = await loadTsModule('src/qaStore.ts');
+  const { ModelSettingsStore } = await loadTsModule('src/modelSettingsStore.ts');
   const { TexTranslationStore } = await loadTsModule('src/texTranslationStore.ts');
   const { LibraryStore } = await loadTsModule('src/libraryStore.ts');
 
@@ -202,12 +202,11 @@ test('TexTranslationStore + LibraryStore maintain coexisting builds, sibling bac
 
   let texStore;
   let texStore2;
-  let qaStore;
   let libStore;
   try {
     const store = new PdfStore(dataDir);
-    qaStore = new QaStore(dataDir);
-    texStore = new TexTranslationStore(dataDir, pluginMetaDir, store, qaStore);
+    const modelSettings = new ModelSettingsStore(dataDir);
+    texStore = new TexTranslationStore(dataDir, pluginMetaDir, store, modelSettings);
     libStore = new LibraryStore(dataDir, store, libDir);
 
     const origPdfPath = path.join(pdfDir, 'LanePaper.pdf');
@@ -272,7 +271,7 @@ test('TexTranslationStore + LibraryStore maintain coexisting builds, sibling bac
     texStore.closeDb();
 
     // Reopen fresh instance so ensureDb() runs backfill + sibling scan
-    texStore2 = new TexTranslationStore(dataDir, pluginMetaDir, store, qaStore);
+    texStore2 = new TexTranslationStore(dataDir, pluginMetaDir, store, modelSettings);
     const builds = texStore2.listCompiledBuilds();
     assert.equal(builds.length, 2, 'should discover both .zh.pdf and sibling .bilingual.pdf builds');
 
@@ -323,7 +322,6 @@ test('TexTranslationStore + LibraryStore maintain coexisting builds, sibling bac
   } finally {
     texStore2?.closeDb?.();
     texStore?.closeDb?.();
-    qaStore?.closeDb?.();
     libStore?.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
   }

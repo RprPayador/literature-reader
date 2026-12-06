@@ -63,3 +63,22 @@ test('mergeLineRects preserves two-column separation when horizontal gap exceeds
   const merged = mergeLineRects(twoCol);
   assert.equal(merged.length, 2, 'Two-column text separated by 8% gutter must NOT merge');
 });
+
+test('PDF highlight strips keep adjacent rows apart without clipping other columns or same-line marks', async () => {
+  const { fitHighlightRects } = await loadTsModule('web/src/rectUtils.ts');
+  const rects = [
+    { x: 0.12, y: 0.216, w: 0.30, h: 0.024 },
+    { x: 0.10, y: 0.200, w: 0.32, h: 0.024 },
+    { x: 0.56, y: 0.212, w: 0.30, h: 0.024 },
+    { x: 0.11, y: 0.201, w: 0.18, h: 0.024 },
+  ];
+  const originals = structuredClone(rects);
+  const [lower, upper, rightColumn, sameLine] = fitHighlightRects(rects);
+
+  assert.ok(upper.y + upper.h < lower.y);
+  assert.ok(sameLine.y + sameLine.h < lower.y);
+  assert.ok(upper.y < sameLine.y + sameLine.h && sameLine.y < upper.y + upper.h);
+  assert.deepEqual(rightColumn, fitHighlightRects([rects[2]])[0]);
+  assert.deepEqual(rects, originals);
+  assert.deepEqual([lower.x, lower.w], [rects[0].x, rects[0].w]);
+});

@@ -3,13 +3,11 @@ import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { PdfStore } from '../src/store.js';
-import type { QaStore } from '../src/qaStore.js';
 import { AnnotationColorEnum, AnnotationStyleEnum, NormalizedRectSchema } from './schemas.js';
 
 export interface AnnotationToolDeps {
   server: McpServer;
   store: PdfStore;
-  qaStore: QaStore;
 }
 
 /**
@@ -22,7 +20,7 @@ export interface AnnotationToolDeps {
  * host an MCP App UI, so the reader itself stays in Antigravity.
  */
 export function registerAnnotationTools(deps: AnnotationToolDeps): void {
-  const { server, store, qaStore } = deps;
+  const { server, store } = deps;
 
   // --------------------------------------------------------------------------
   // Read annotations
@@ -259,132 +257,6 @@ export function registerAnnotationTools(deps: AnnotationToolDeps): void {
       return {
         content: [{ type: 'text', text: lines.length ? lines.join('\n') : '暂无最近打开记录。' }],
         structuredContent: { docs },
-      };
-    },
-  );
-
-  // --------------------------------------------------------------------------
-  // Highlight Q&A (shared qa-history.sqlite)
-  // --------------------------------------------------------------------------
-
-  server.registerTool(
-    'list_pdf_qa',
-    {
-      title: 'List PDF Highlight AI Q&A Threads',
-      description:
-        'Search or read multi-turn AI Q&A threads stored in the unified PDF Q&A database (across all highlights, boxes, ' +
-        'documents, or a specific annotationId). Threads started in the Antigravity PDF Reader are visible here.',
-      inputSchema: {
-        path: z.string().optional(),
-        docId: z.string().optional(),
-        annotationId: z.string().optional(),
-        query: z.string().optional().describe('Keyword search over question/answer text.'),
-        limit: z.number().int().min(1).max(100).optional().default(30),
-      },
-    },
-    async (args) => {
-      let resolvedDocId = args.docId;
-      if (!resolvedDocId && args.path) {
-        resolvedDocId = (await store.resolveDocId({ path: args.path })).docId;
-      }
-      const threads = qaStore.listThreads({
-        docId: resolvedDocId,
-        annotationId: args.annotationId,
-        query: args.query,
-        limit: args.limit,
-      });
-      const text =
-        threads.length === 0
-          ? '统一问答库中暂无匹配记录。'
-          : threads
-              .map(
-                (t, idx) =>
-                  `${idx + 1}. **${t.title}** (${t.docName} · 第 ${t.page} 页 · ${t.messages.length} 条消息 · ${t.sessionLabel}) [docId=${t.docId}, ann=${t.annotationId}]`,
-              )
-              .join('\n');
-      return {
-        content: [{ type: 'text', text }],
-        structuredContent: { threads },
-      };
-    },
-  );
-
-  server.registerTool(
-    'get_pdf_qa_thread',
-    {
-      title: 'Read PDF Highlight Q&A Thread',
-      description:
-        'Read the full multi-turn messages of one highlight Q&A thread (identifed by docId + annotationId, or by an exact threadId).',
-      inputSchema: {
-        threadId: z.string().optional(),
-        docId: z.string().optional(),
-        annotationId: z.string().optional(),
-      },
-    },
-    async (args) => {
-      // QaStore exposes threads keyed by (docId, annotationId); threadId alone is
-      // resolved via a bounded listing of the owning doc, else a global scan.
-      let thread;
-      if (args.docId && args.annotationId) {
-        thread = qaStore.listThreads({ docId: args.docId, annotationId: args.annotationId, limit: 1 })[0];
-      } else if (args.threadId) {
-        const all = qaStore.listThreads({ limit: 500 });
-        thread = all.find((t) => t.id === args.threadId);
-      }
-      if (!thread) {
-        return { isError: true, content: [{ type: 'text', text: '未找到对应的问答线程。' }] };
-      }
-      const lines = thread.messages.map((m) => `**${m.role === 'user' ? '👤' : '🤖'}** ${m.content}`);
-      return {
-        content: [{ type: 'text', text: lines.join('\n\n') }],
-        structuredContent: { thread } as unknown as Record<string, unknown>,
-      };
-    },
-  );
-
-  server.registerTool(
-    'reply_pdf_qa',
-    {
-      title: 'Reply to PDF Highlight Q&A Thread',
-      description:
-        'Record an AI answer back into a PDF highlight/area floating Q&A window and the unified Q&A SQLite database. ' +
-        'Call this when answering a question the user asked from a PDF highlight ([PDF-QA docId=... annotationId=...]) so the ' +
-        'popover in the Antigravity PDF Reader syncs automatically.',
-      inputSchema: {
-        path: z.string().optional(),
-        docId: z.string().optional().describe('PDF document ID from the prompt tag.'),
-        annotationId: z.string().describe('Target annotationId from the prompt tag.'),
-        answer: z.string().min(1).describe('Markdown answer to display in the floating Q&A window.'),
-        threadTitle: z.string().optional(),
-        page: z.number().int().min(1).optional(),
-      },
-    },
-    async (args) => {
-      const { docId } = await store.resolveDocId({ path: args.path, docId: args.docId });
-      const rec = store.getDocById(docId);
-      const ann = store.getAnnotations(docId).find((a) => a.id === args.annotationId);
-      const thread = qaStore.recordAgyAnswer({
-        docId,
-        docName: rec?.name,
-        docPath: rec?.path,
-        annotationId: args.annotationId,
-        page: args.page ?? ann?.page ?? 1,
-        quote: ann?.quote,
-        context: ann?.context,
-        section: ann?.section,
-        hasSnapshot: ann?.hasSnapshot,
-        answer: args.answer,
-        threadTitle: args.threadTitle,
-        model: 'Claude Code',
-      });
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `已将回答同步写入 PDF 悬浮问答窗 (${thread.annotationId}，共 ${thread.messages.length} 轮消息)。`,
-          },
-        ],
-        structuredContent: { threadId: thread.id, annotationId: thread.annotationId, messageCount: thread.messages.length },
       };
     },
   );

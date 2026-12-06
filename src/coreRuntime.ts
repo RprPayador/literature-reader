@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { LibraryStore } from './libraryStore.js';
-import { QaStore } from './qaStore.js';
+import { ModelSettingsStore } from './modelSettingsStore.js';
 import { PdfStore } from './store.js';
 import { TexTranslationStore } from './texTranslationStore.js';
 import { TranslationStore } from './translationStore.js';
@@ -10,7 +10,6 @@ export interface CoreOptions {
   pluginRoot: string;
   dataDir: string;
   libraryRoot?: string;
-  qaDbPath?: string;
 }
 
 export function cliArg(flag: string): string | undefined {
@@ -27,19 +26,17 @@ export function resolveCoreOptions(): CoreOptions {
       os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'pdf-reader',
     )),
     libraryRoot: cliArg('--library-root') || process.env.PDF_READER_LIBRARY_ROOT,
-    qaDbPath: cliArg('--qa-db'),
   };
 }
 
-export function createCore({ dataDir, pluginRoot, libraryRoot, qaDbPath }: CoreOptions) {
+export function createCore({ dataDir, pluginRoot, libraryRoot }: CoreOptions) {
   const store = new PdfStore(dataDir);
   const libraryStore = new LibraryStore(dataDir, store, libraryRoot);
-  const qaStore = new QaStore(dataDir, qaDbPath);
-  const translationStore = new TranslationStore(dataDir, qaStore);
-  const texTranslationStore = new TexTranslationStore(dataDir, pluginRoot, store, qaStore);
+  const modelSettings = new ModelSettingsStore(dataDir);
+  const translationStore = new TranslationStore(dataDir, modelSettings);
+  const texTranslationStore = new TexTranslationStore(dataDir, pluginRoot, store, modelSettings);
 
   store.setOnDocMigratedHook((oldId, newId) => {
-    qaStore.migrateDocId(oldId, newId);
     translationStore.migrateDocId(oldId, newId);
     texTranslationStore.migrateDocId(oldId, newId);
   });
@@ -75,7 +72,7 @@ export function createCore({ dataDir, pluginRoot, libraryRoot, qaDbPath }: CoreO
     }
   }
 
-  return { store, libraryStore, qaStore, translationStore, texTranslationStore, warmUp };
+  return { store, libraryStore, modelSettings, translationStore, texTranslationStore, warmUp };
 }
 
 export type Core = ReturnType<typeof createCore>;

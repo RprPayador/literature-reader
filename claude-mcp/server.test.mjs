@@ -93,9 +93,10 @@ test('shared store: AGY creates → Claude reads/writes → AGY sees Claude\'s c
     // No UI entrypoints leak into Claude Code
     assert.ok(!tools.includes('open_pdf') && !tools.includes('view_pdf_file'), 'no MCP App UI entrypoints');
     assert.ok(!tools.some((t) => t.startsWith('app_')), 'no app_* tools');
-    for (const t of ['lit_get_overview', 'lit_search', 'lit_add_item', 'lit_manage_note', 'lit_export_citations', 'list_pdf_annotations', 'add_pdf_annotation', 'list_pdf_qa', 'reply_pdf_qa']) {
+    for (const t of ['lit_get_overview', 'lit_search', 'lit_add_item', 'lit_manage_note', 'lit_export_citations', 'list_pdf_annotations', 'add_pdf_annotation', 'reply_pdf_annotation', 'resolve_pdf_annotation']) {
       assert.ok(tools.includes(t), `missing tool ${t}`);
     }
+    assert.ok(!tools.some((t) => /(?:^|_)qa(?:_|$)/.test(t)));
 
     // Reads AGY's item
     const ov = await claude.callTool({ name: 'lit_get_overview', arguments: {} });
@@ -123,8 +124,11 @@ test('shared store: AGY creates → Claude reads/writes → AGY sees Claude\'s c
     const annFile = path.join(dataDir, 'annotations', `${docId}.json`);
     assert.ok(fs.existsSync(annFile), 'annotation JSON written into shared dataDir');
 
-    // Q&A thread in shared qa-history.sqlite
-    await claude.callTool({ name: 'reply_pdf_qa', arguments: { docId, annotationId: ann.structuredContent.annotation.id, answer: 'answer from Claude' } });
+    const reply = await claude.callTool({
+      name: 'reply_pdf_annotation',
+      arguments: { docId, annotationId: ann.structuredContent.annotation.id, text: 'reply from Claude' },
+    });
+    assert.equal(reply.structuredContent.annotation.replies[0].text, 'reply from Claude');
   } finally {
     await claude.close();
   }
@@ -143,9 +147,7 @@ test('shared store: AGY creates → Claude reads/writes → AGY sees Claude\'s c
     assert.equal(la.structuredContent.annotations[0].comment, 'annotated from Claude');
     assert.equal(la.structuredContent.annotations[0].author, 'agent');
 
-    const lq = await agy2.callTool({ name: 'list_pdf_qa', arguments: { docId: la.structuredContent.docId } });
-    assert.equal(lq.structuredContent.threads.length, 1, 'AGY sees Claude Q&A thread');
-    assert.match(lq.structuredContent.threads[0].messages.at(-1).content, /from Claude/);
+    assert.equal(la.structuredContent.annotations[0].replies[0].text, 'reply from Claude');
 
     const cols = await agy2.callTool({ name: 'lit_list_collections', arguments: {} });
     assert.ok(cols.structuredContent.collections.some((c) => c.name === 'Claude-Created'), 'AGY sees Claude-created collection');

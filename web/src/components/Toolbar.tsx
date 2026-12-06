@@ -24,7 +24,6 @@ import {
   Search,
   Send,
   Settings,
-  Sparkles,
   Square,
   SquareDashedMousePointer,
   StickyNote,
@@ -69,8 +68,6 @@ interface ToolbarProps {
   showToc: boolean;
   hasToc: boolean;
   showAnnotations: boolean;
-  showQaHub?: boolean;
-  qaCount?: number;
   hasLitItem?: boolean;
   showLitDrawer?: boolean;
   showBilingual?: boolean;
@@ -86,11 +83,11 @@ interface ToolbarProps {
   caps: HostCapabilitiesSummary;
   hideDocTitle?: boolean;
   hideLibraryBtn?: boolean;
+  useOrcaZoomKeys?: boolean;
   onOpenLibrary: () => void;
   onNewTab?: () => void;
   onToggleToc: () => void;
   onToggleAnnotations: () => void;
-  onToggleQaHub?: () => void;
   onToggleLitDrawer?: () => void;
   onToggleBilingual?: () => void;
   onToggleSettings?: () => void;
@@ -141,8 +138,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   showToc,
   hasToc,
   showAnnotations,
-  showQaHub,
-  qaCount = 0,
   hasLitItem,
   showLitDrawer,
   showBilingual,
@@ -158,11 +153,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   caps,
   hideDocTitle = false,
   hideLibraryBtn = false,
+  useOrcaZoomKeys = false,
   onOpenLibrary,
   onNewTab,
   onToggleToc,
   onToggleAnnotations,
-  onToggleQaHub,
   onToggleLitDrawer,
   onToggleBilingual,
   onToggleSettings,
@@ -193,6 +188,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const [showStyleMenu, setShowStyleMenu] = useState(false);
   const [styleMenuPos, setStyleMenuPos] = useState<{ left: number; top: number }>({ left: 10, top: 44 });
   const styleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const zoomModifier = useOrcaZoomKeys ? 'Ctrl+Alt' : 'Ctrl';
 
   useEffect(() => {
     setPageDraft(String(currentPage));
@@ -292,7 +288,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 type="button"
                 className="zoom-label"
                 onClick={onScrollToTop}
-                title="阅读进度（点击回到顶部）"
+                title="阅读进度（点击或按 Home 回顶部，End 跳到底部）"
               >
                 {Math.round(mdProgressPct)}%
               </button>
@@ -302,7 +298,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                   className="icon-btn"
                   disabled={currentPage <= 1}
                   onClick={() => onJumpPage(currentPage - 1)}
-                  title="上一页"
+                  title="上一页（← / Page Up）"
                 >
                   <ChevronLeft size={14} />
                 </button>
@@ -318,13 +314,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                     }
                   }}
                   aria-label="当前页码"
+                  title="输入页码后按 Enter 跳转。在阅读区按 Home / End 跳到首页 / 末页。"
                 />
                 <span>/ {numPages}</span>
                 <button
                   className="icon-btn"
                   disabled={currentPage >= numPages}
                   onClick={() => onJumpPage(currentPage + 1)}
-                  title="下一页"
+                  title="下一页（→ / Page Down）"
                 >
                   <ChevronRight size={14} />
                 </button>
@@ -339,7 +336,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         <div className="toolbar-group">
           {docKind === 'pdf' && (
             <>
-              <button className="icon-btn" onClick={onZoomOut} title="缩小">
+              <button className="icon-btn" onClick={onZoomOut} title={`缩小（${zoomModifier}+- / Ctrl+滚轮）`}>
                 <ZoomOut size={14} />
               </button>
               <span
@@ -355,13 +352,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               >
                 {Math.round(scale * 100)}%
               </span>
-              <button className="icon-btn" onClick={onZoomIn} title="放大">
+              <button className="icon-btn" onClick={onZoomIn} title={`放大（${zoomModifier}+加号 / Ctrl+滚轮）`}>
                 <ZoomIn size={14} />
               </button>
               <button
                 className={`icon-btn ${fitWidth ? 'active' : ''}`}
                 onClick={onCycleFitMode ?? onToggleFitWidth}
-                title={fitMode === 'page' ? '整页适应' : '宽度适应'}
+                title={`${fitMode === 'page' ? '整页适应' : '宽度适应'}（${zoomModifier}+0 恢复适宽）`}
               >
                 <Maximize2 size={13} />
               </button>
@@ -392,7 +389,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 <button
                   className={`icon-btn ${extraRotation !== 0 ? 'active' : ''}`}
                   onClick={onRotateCw}
-                  title={`顺时针旋转 90°${extraRotation ? ` (${extraRotation}°)` : ''}`}
+                  title={`顺时针旋转 90°（R）${extraRotation ? ` · 当前 ${extraRotation}°` : ''}`}
                 >
                   <RotateCw size={13} />
                 </button>
@@ -414,7 +411,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ref={styleBtnRef}
               type="button"
               className="toolbar-style-trigger"
-              title="预设标注颜色与样式"
+              title="预设标注颜色与样式（H 高亮，U 下划线，S 删除线）"
               onClick={() => {
                 const rect = styleBtnRef.current?.getBoundingClientRect();
                 if (rect) {
@@ -610,17 +607,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             </button>
           )}
 
-          {onToggleQaHub && (
-            <button
-              className={`icon-btn ${showQaHub ? 'active' : ''}`}
-              onClick={onToggleQaHub}
-              title="问答记录"
-            >
-              <Sparkles size={14} style={{ color: showQaHub ? undefined : '#6366f1' }} />
-              {qaCount > 0 && <span className="badge-count qa">{qaCount}</span>}
-            </button>
-          )}
-
           <button
             className={`icon-btn ${showAnnotations ? 'active' : ''}`}
             onClick={onToggleAnnotations}
@@ -647,16 +633,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
             <BookOpen size={15} /> PDF Reader
           </span>
-          {onToggleQaHub && caps.canCallServerTools && (
-            <button
-              className={`mini-btn ${showQaHub ? 'accent' : ''}`}
-              style={{ marginLeft: 8 }}
-              onClick={onToggleQaHub}
-              title="问答记录"
-            >
-              <Sparkles size={12} /> 问答库
-            </button>
-          )}
           {onToggleSettings && (
             <button
               className={`icon-btn ${showSettings ? 'active' : ''}`}

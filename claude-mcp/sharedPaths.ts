@@ -6,7 +6,7 @@ import path from 'node:path';
  * Shared access to the SAME on-disk stores the Antigravity `pdf-reader` plugin uses.
  *
  * Nothing is copied or re-homed: the Claude-side MCP server points at
- *   - ~/.gemini/antigravity/plugin_data/pdf-reader   (index.json / annotations / snips / previews / qa-history.sqlite)
+ *   - ~/.gemini/antigravity/plugin_data/pdf-reader   (index.json / annotations / snips / previews)
  *   - D:\Literature                                   (library.sqlite + pdfs/, path comes from library-config.json)
  * exactly like the AGY plugin does, so both hosts edit one dataset.
  *
@@ -15,12 +15,10 @@ import path from 'node:path';
  */
 
 export interface SharedStorePaths {
-  /** AGY plugin data dir (PLUGIN_DATA). Holds index.json, annotations/, snips/, previews/, qa-history.sqlite */
+  /** AGY plugin data dir (PLUGIN_DATA). Holds index.json, annotations/, snips/, previews/ */
   dataDir: string;
   /** Literature library root holding library.sqlite and pdfs/ */
   libraryRoot: string | undefined;
-  /** Explicit override if the user wants a different qa-history.sqlite */
-  qaDbPath: string | undefined;
 }
 
 export function defaultAgyPluginDataDir(pluginName = 'pdf-reader'): string {
@@ -41,7 +39,7 @@ function parseCliArg(flag: string): string | undefined {
  * Resolve where the shared stores live.
  *
  * Precedence (mirrors the AGY plugin so both sides agree without coordination):
- *   1. Explicit CLI flags (--data-dir / --library-root / --qa-db)
+ *   1. Explicit CLI flags (--data-dir / --library-root)
  *   2. PDF_READER_LIBRARY_ROOT env (read by LibraryStore itself)
  *   3. library-config.json written by the AGY plugin  →  libraryRoot
  *   4. Built-in defaults (AGY plugin data dir, D:\Literature on Windows)
@@ -54,7 +52,6 @@ export function resolveSharedStorePaths(): SharedStorePaths {
   );
 
   const explicitLibraryRoot = parseCliArg('--library-root');
-  const explicitQaDbPath = parseCliArg('--qa-db');
 
   // library-config.json is the AGY plugin's own source of truth for libraryRoot.
   // Read it directly (read-only) instead of instantiating LibraryStore twice.
@@ -79,7 +76,6 @@ export function resolveSharedStorePaths(): SharedStorePaths {
       : process.env.PDF_READER_LIBRARY_ROOT
         ? path.resolve(process.env.PDF_READER_LIBRARY_ROOT)
         : configLibraryRoot,
-    qaDbPath: explicitQaDbPath,
   };
 }
 

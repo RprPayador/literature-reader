@@ -6,7 +6,6 @@
 | 数据 | 位置（与 AGY 插件完全一致） |
 | --- | --- |
 | 阅读进度 / 批注 / 截图 / 缩略图 | `~/.gemini/antigravity/plugin_data/pdf-reader/{index.json,annotations/,snips/,previews/}` |
-| 高亮问答库 | `~/.gemini/antigravity/plugin_data/pdf-reader/qa-history.sqlite` |
 | 文献库配置 | `~/.gemini/antigravity/plugin_data/pdf-reader/library-config.json` |
 | 文献库数据库 + PDF 归档 | `library-config.json` 里的 `libraryRoot`（当前 `D:\Literature`）下的 `library.sqlite` 与 `pdfs/` |
 
@@ -20,7 +19,7 @@
 
 ## 并发安全
 
-- `library.sqlite` / `qa-history.sqlite` 均为 WAL 模式，SQLite 本身支持多进程读写。
+- `library.sqlite` 使用 WAL 模式，SQLite 本身支持多进程读写。
 - 本目录的构建脚本通过 esbuild 插件**仅对 Claude 侧 bundle** 注入 `new DatabaseSync(path, { timeout: 10_000 })`
   （10 秒 busy-timeout），使两侧同时持有数据库时写方等待而非报 `SQLITE_BUSY`。
   AGY 插件自身的 `dist/server.cjs` **一个字节都不改**。
@@ -46,7 +45,7 @@ cd C:\agy改造\pdf-reader\claude-mcp && node register.mjs
 
 ## 源码复用方式
 
-`src/` 直接从插件源码树 `import`（`LibraryStore` / `PdfStore` / `QaStore` / 元数据抓取 / 引用格式化 / Zotero 导入），
+`src/` 直接从插件源码树 `import`（`LibraryStore` / `PdfStore` / 元数据抓取 / 引用格式化 / Zotero 导入），
 所以两侧**只有一套实现**。AGY 侧若升级这些模块，重新 `node build.mjs` 即可同步到 Claude 侧。
 
 ## 测试
@@ -55,5 +54,5 @@ cd C:\agy改造\pdf-reader\claude-mcp && node register.mjs
 cd C:\agy改造\pdf-reader && node --test claude-mcp/server.test.mjs
 ```
 
-覆盖：启动守卫不建平行库；AGY 建库 → Claude 读写 → AGY 能看到 Claude 的条目/笔记/批注/问答/合集（双向）；
+覆盖：启动守卫不建平行库；AGY 建库 → Claude 读写 → AGY 能看到 Claude 的条目/笔记/批注/回复/合集（双向）；
 两侧同时持库交错写入 10 条无 `SQLITE_BUSY`。

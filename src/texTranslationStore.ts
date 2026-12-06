@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
-import type { QaStore } from './qaStore.js';
+import type { ModelSettingsStore } from './modelSettingsStore.js';
 import type { PdfStore } from './store.js';
 import type {
   FigureTextMode,
@@ -142,7 +142,7 @@ export class TexTranslationStore {
     private readonly dataDir: string,
     private readonly pluginRoot: string,
     private readonly store: PdfStore,
-    private readonly qaStore: QaStore,
+    private readonly modelSettings: ModelSettingsStore,
   ) {
     fs.mkdirSync(dataDir, { recursive: true });
     this.dbPath = path.join(dataDir, 'tex_translations.sqlite');
@@ -659,7 +659,7 @@ export class TexTranslationStore {
         ? `请将以下 ${batch.length} 个 LaTeX 论文片段逐段翻译为学术中文。务必保留所有 [[TEX_k]] 占位符原样不变，并严格按 <<<SEG:编号>>> ... <<<END:编号>>> 格式输出：\n\n${body}`
         : `Translate the following ${batch.length} LaTeX segments into academic English, preserving all [[TEX_k]] tokens verbatim, formatted with <<<SEG:index>>> ... <<<END:index>>>:\n\n${body}`;
 
-    const raw = await this.qaStore.completePromptWithProfile({
+    const raw = await this.modelSettings.completePromptWithProfile({
       profile,
       systemPrompt: sysPrompt,
       userPrompt,
@@ -898,7 +898,7 @@ export class TexTranslationStore {
 
     const remaining = manifest.segments.filter((s) => !translatedMap.has(s.index));
     const reqEngine = params.engine ?? 'auto';
-    const settings = this.qaStore.getSettings();
+    const settings = this.modelSettings.getSettings();
     const chosenProfile =
       (params.profileId ? settings.profiles.find((p) => p.id === params.profileId) : undefined) ??
       settings.profiles.find((p) => p.id === settings.activeProfileId) ??
@@ -911,7 +911,7 @@ export class TexTranslationStore {
     if (remaining.length > 0) {
       if (reqEngine === 'custom_api' || (reqEngine === 'auto' && hasValidCustom)) {
         if (!chosenProfile || (!chosenProfile.apiKey?.trim() && reqEngine === 'custom_api')) {
-          throw new Error('未配置可用的自定义翻译大模型 API Key，请在「问答库与模型设置」中添加，或切换为「当前对话 AI 翻译 / Google 机翻」。');
+          throw new Error('未配置可用的自定义翻译大模型 API Key，请在「翻译模型设置」中添加，或切换为「当前对话 AI 翻译 / Google 机翻」。');
         }
         if (chosenProfile && chosenProfile.apiKey?.trim()) {
           engineUsed = 'custom_api';

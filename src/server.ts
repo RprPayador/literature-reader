@@ -37,7 +37,7 @@ const APP_RESOURCE_URI = 'ui://pdf-reader/viewer.html';
 const RESOURCE_MIME_TYPE = 'text/html;profile=mcp-app';
 
 function createMcpServer(core: Core, pluginRoot: string) {
-  const { store, libraryStore, qaStore, translationStore, texTranslationStore } = core;
+  const { store, libraryStore, modelSettings, translationStore, texTranslationStore } = core;
 
   let cachedViewerHtml: { path: string; mtimeMs: number; html: string } | null = null;
 
@@ -764,93 +764,6 @@ function createMcpServer(core: Core, pluginRoot: string) {
           },
         ],
         structuredContent: { deleted: removed },
-      };
-    },
-  );
-
-  server.registerTool(
-    'reply_pdf_qa',
-    {
-      title: 'Reply to PDF Highlight Q&A Thread',
-      description:
-        'Record the AI assistant answer back into the PDF highlight/area floating Q&A window and unified Q&A SQLite database. ' +
-        'Call this whenever answering a user question sent from a PDF highlight or area box ([PDF-QA docId=... annotationId=...]) so the floating popover syncs automatically.',
-      inputSchema: {
-        path: z.string().optional().describe('Optional local PDF file path.'),
-        docId: z.string().optional().describe('PDF document ID from the prompt tag.'),
-        annotationId: z.string().describe('Target annotationId from the prompt tag.'),
-        answer: z.string().min(1).describe('Markdown answer to display in the floating Q&A window.'),
-        threadTitle: z.string().optional().describe('Optional concise summary title for this Q&A thread.'),
-        page: z.number().int().min(1).optional(),
-      },
-    },
-    async (args) => {
-      const { docId } = await store.resolveDocId({ path: args.path, docId: args.docId });
-      const rec = store.getDocById(docId);
-      const ann = store.getAnnotations(docId).find((a) => a.id === args.annotationId);
-      const thread = qaStore.recordAgyAnswer({
-        docId,
-        docName: rec?.name,
-        docPath: rec?.path,
-        annotationId: args.annotationId,
-        page: args.page ?? ann?.page ?? 1,
-        quote: ann?.quote,
-        context: ann?.context,
-        section: ann?.section,
-        hasSnapshot: ann?.hasSnapshot,
-        answer: args.answer,
-        threadTitle: args.threadTitle,
-        model: 'Antigravity',
-      });
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `已将回答同步写入 PDF 悬浮问答窗 (${thread.annotationId}，共 ${thread.messages.length} 轮消息)。`,
-          },
-        ],
-        structuredContent: { threadId: thread.id, annotationId: thread.annotationId, messageCount: thread.messages.length },
-      };
-    },
-  );
-
-  server.registerTool(
-    'list_pdf_qa',
-    {
-      title: 'List PDF Highlight AI Q&A Threads',
-      description:
-        'Search or read multi-turn AI Q&A threads stored in the unified PDF Q&A database (across all highlights, boxes, documents, or specific annotationId).',
-      inputSchema: {
-        path: z.string().optional(),
-        docId: z.string().optional(),
-        annotationId: z.string().optional(),
-        query: z.string().optional(),
-        limit: z.number().int().min(1).max(100).optional().default(30),
-      },
-    },
-    async (args) => {
-      let resolvedDocId = args.docId;
-      if (!resolvedDocId && args.path) {
-        resolvedDocId = (await store.resolveDocId({ path: args.path })).docId;
-      }
-      const threads = qaStore.listThreads({
-        docId: resolvedDocId,
-        annotationId: args.annotationId,
-        query: args.query,
-        limit: args.limit,
-      });
-      const text =
-        threads.length === 0
-          ? '统一问答库中暂无匹配记录。'
-          : threads
-              .map(
-                (t, idx) =>
-                  `${idx + 1}. **${t.title}** (${t.docName} · 第 ${t.page} 页 · ${t.messages.length} 条消息 · ${t.sessionLabel}) [docId=${t.docId}, ann=${t.annotationId}]`,
-              )
-              .join('\n');
-      return {
-        content: [{ type: 'text', text }],
-        structuredContent: { threads },
       };
     },
   );
@@ -1911,7 +1824,6 @@ function createMcpServer(core: Core, pluginRoot: string) {
     async (args) => {
       const record = await store.registerLocalFile(args.path);
       const annotations = store.getAnnotations(record.docId);
-      const qaSummaries = qaStore.getDocSummaries(record.docId);
       const includeBootstrap = args.includeBootstrap !== false;
       const bootstrap =
         includeBootstrap && record.path
@@ -1924,7 +1836,6 @@ function createMcpServer(core: Core, pluginRoot: string) {
         structuredContent: {
           doc: record,
           annotations,
-          qaSummaries,
           recentDocs: store.getRecentDocs(30),
           ...(bootstrap ? { bootstrap } : {}),
           ...(previewDataUrl ? { previewDataUrl } : {}),
@@ -1987,7 +1898,6 @@ function createMcpServer(core: Core, pluginRoot: string) {
     async (args) => {
       const record = store.registerOpaqueDoc(args);
       const annotations = store.getAnnotations(record.docId);
-      const qaSummaries = qaStore.getDocSummaries(record.docId);
 
       // Non-blocking background path enrichment: never block first paint or concurrent tools/call!
       if (!record.path && args.name && args.size > 0 && !backgroundPathLookups.has(record.docId)) {
@@ -2013,7 +1923,6 @@ function createMcpServer(core: Core, pluginRoot: string) {
         structuredContent: {
           doc: record,
           annotations,
-          qaSummaries,
           recentDocs: store.getRecentDocs(30),
         },
       };
@@ -2350,10 +2259,9 @@ function createMcpServer(core: Core, pluginRoot: string) {
     },
     async (args) => {
       const { doc, previewDataUrl, annotations } = store.getDocHintByName(args.name);
-      const qaSummaries = doc ? qaStore.getDocSummaries(doc.docId) : {};
       return {
         content: [{ type: 'text', text: doc ? `Hint for ${doc.name}` : 'No hint' }],
-        structuredContent: { doc: doc ?? null, previewDataUrl: previewDataUrl ?? null, annotations, qaSummaries },
+        structuredContent: { doc: doc ?? null, previewDataUrl: previewDataUrl ?? null, annotations },
       };
     },
   );
@@ -2374,10 +2282,9 @@ function createMcpServer(core: Core, pluginRoot: string) {
     },
     async (args) => {
       const status = store.checkFileStatus(args);
-      const qaRevision = qaStore.getRevision();
       return {
         content: [{ type: 'text', text: status.changed ? 'Changed' : 'Unchanged' }],
-        structuredContent: { ...status, qaRevision } as unknown as Record<string, unknown>,
+        structuredContent: status as unknown as Record<string, unknown>,
       };
     },
   );
@@ -3063,10 +2970,10 @@ function createMcpServer(core: Core, pluginRoot: string) {
   );
 
   // ============================================================================
-  // App-Only Highlight AI Q&A & Configurable Database Tools
+  // App-Only Translation Model Settings
   // ============================================================================
 
-  const QaModelProfileSchema = z.object({
+  const ModelProfileSchema = z.object({
     id: z.string(),
     name: z.string().min(1),
     provider: z.enum(['openai-compatible', 'gemini', 'anthropic']),
@@ -3078,242 +2985,55 @@ function createMcpServer(core: Core, pluginRoot: string) {
   });
 
   server.registerTool(
-    'app_get_qa_threads',
+    'app_get_model_settings',
     {
-      title: 'Get PDF Highlight Q&A Threads',
-      description: 'App-only tool returning multi-turn Q&A threads from the configurable Q&A SQLite database.',
-      inputSchema: {
-        docId: z.string().optional(),
-        annotationId: z.string().optional(),
-        query: z.string().optional(),
-        limit: z.number().int().min(1).max(300).optional(),
-      },
-      _meta: APP_ONLY_META,
-    },
-    async (args) => {
-      const cleanDocId = args.docId ? store.resolveLatestDocId(args.docId) : undefined;
-      const threads = qaStore.listThreads({
-        docId: cleanDocId,
-        annotationId: args.annotationId,
-        query: args.query,
-        limit: args.limit,
-      });
-      const summaries = cleanDocId ? qaStore.getDocSummaries(cleanDocId) : {};
-      let snapshotDataUrl: string | undefined;
-      if (cleanDocId && args.annotationId) {
-        const b64 = store.readSnapshotBase64(cleanDocId, args.annotationId);
-        if (b64) snapshotDataUrl = `data:image/png;base64,${b64}`;
-      }
-      return {
-        content: [{ type: 'text', text: `Loaded ${threads.length} Q&A thread(s)` }],
-        structuredContent: { threads, summaries, snapshotDataUrl: snapshotDataUrl ?? null },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_ask_qa',
-    {
-      title: 'Ask AI About Highlight or Area Box',
-      description:
-        'App-only tool to append a question to a highlight/area multi-turn Q&A thread and either record AGY chat dispatch or call a configured custom LLM API.',
-      inputSchema: {
-        docId: z.string(),
-        docName: z.string().optional(),
-        docPath: z.string().optional(),
-        annotationId: z.string(),
-        page: z.number().int().min(1),
-        quote: z.string().optional(),
-        context: z.string().optional(),
-        section: z.string().optional(),
-        hasSnapshot: z.boolean().optional(),
-        question: z.string().min(1),
-        mode: z.enum(['agy_session', 'custom_api', 'record_only']),
-        profileId: z.string().optional(),
-        sessionLabel: z.string().optional(),
-      },
-      _meta: APP_ONLY_META,
-    },
-    async (args) => {
-      const cleanDocId = store.resolveLatestDocId(args.docId);
-      const rec = store.getDocById(cleanDocId);
-      const profile = qaStore.getActiveProfile(args.profileId);
-
-      const sessionScope =
-        args.mode === 'agy_session'
-          ? 'agy_session'
-          : args.mode === 'custom_api'
-            ? 'custom_api'
-            : 'default_db';
-      const sessionLabel =
-        args.sessionLabel?.trim() ||
-        (args.mode === 'agy_session'
-          ? '当前 AGY 会话'
-          : args.mode === 'custom_api'
-            ? `自定义模型 (${profile?.name || 'API'})`
-            : '统一默认问答库');
-
-      const thread = qaStore.upsertThread({
-        docId: cleanDocId,
-        docName: args.docName || rec?.name || cleanDocId,
-        docPath: args.docPath ?? rec?.path,
-        annotationId: args.annotationId,
-        page: args.page,
-        quote: args.quote,
-        context: args.context,
-        section: args.section,
-        hasSnapshot: args.hasSnapshot,
-        sessionScope,
-        sessionLabel,
-        model: args.mode === 'custom_api' ? profile?.model : 'Antigravity',
-      });
-
-      const sourceMode = args.mode === 'custom_api' ? 'custom_api' : args.mode === 'agy_session' ? 'agy_chat' : 'manual';
-      const userMsg = qaStore.appendMessage({
-        threadId: thread.id,
-        role: 'user',
-        content: args.question.trim(),
-        sourceMode,
-        status: args.mode === 'custom_api' ? 'done' : 'pending_reply',
-      });
-
-      let assistantMsg: ReturnType<typeof qaStore.appendMessage> | undefined;
-      if (args.mode === 'custom_api') {
-        if (!profile) {
-          assistantMsg = qaStore.appendMessage({
-            threadId: thread.id,
-            role: 'assistant',
-            content: '尚未配置自定义模型，请点击右上角齿轮添加 API 配置。',
-            sourceMode: 'custom_api',
-            status: 'error',
-            errorText: 'No custom model profile configured',
-          });
-        } else {
-          try {
-            const snapshotBase64 = args.hasSnapshot ? store.readSnapshotBase64(cleanDocId, args.annotationId) : null;
-            const answer = await qaStore.invokeCustomModel({
-              profile,
-              thread,
-              history: thread.messages,
-              question: args.question.trim(),
-              snapshotBase64,
-            });
-            assistantMsg = qaStore.appendMessage({
-              threadId: thread.id,
-              role: 'assistant',
-              content: answer,
-              model: `${profile.name} (${profile.model})`,
-              sourceMode: 'custom_api',
-              status: 'done',
-            });
-          } catch (err) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            assistantMsg = qaStore.appendMessage({
-              threadId: thread.id,
-              role: 'assistant',
-              content: `调用自定义模型失败：${errMsg}`,
-              model: profile.model,
-              sourceMode: 'custom_api',
-              status: 'error',
-              errorText: errMsg,
-            });
-          }
-        }
-      }
-
-      const updatedThread =
-        qaStore.listThreads({ docId: cleanDocId, annotationId: args.annotationId, limit: 1 })[0] ?? thread;
-      const summary = qaStore.getDocSummaries(cleanDocId)[args.annotationId];
-      return {
-        content: [{ type: 'text', text: `Q&A updated on ${args.annotationId}` }],
-        structuredContent: {
-          thread: updatedThread,
-          userMessage: userMsg,
-          assistantMessage: assistantMsg ?? null,
-          summary: summary ?? null,
-        },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_delete_qa_message',
-    {
-      title: 'Delete PDF Q&A Message or Clear Thread',
-      description: 'App-only tool to delete a Q&A message or clear a highlight Q&A thread.',
-      inputSchema: {
-        docId: z.string(),
-        annotationId: z.string(),
-        messageId: z.string().optional(),
-      },
-      _meta: APP_ONLY_META,
-    },
-    async (args) => {
-      const cleanDocId = store.resolveLatestDocId(args.docId);
-      const ok = args.messageId
-        ? qaStore.deleteMessage(args.messageId)
-        : qaStore.clearThread(cleanDocId, args.annotationId);
-      const thread = qaStore.listThreads({ docId: cleanDocId, annotationId: args.annotationId, limit: 1 })[0] ?? null;
-      const summaries = qaStore.getDocSummaries(cleanDocId);
-      return {
-        content: [{ type: 'text', text: ok ? 'Deleted' : 'Not found' }],
-        structuredContent: { ok, thread, summaries },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_get_qa_settings',
-    {
-      title: 'Get PDF Q&A Database & Model Settings',
-      description: 'App-only tool returning configurable SQLite DB path and custom model profiles.',
+      title: 'Get Translation Model Settings',
+      description: 'App-only tool returning custom translation model profiles.',
       inputSchema: {},
       _meta: APP_ONLY_META,
     },
     async () => {
-      const settings = qaStore.getSettings();
+      const settings = modelSettings.getSettings();
       return {
-        content: [{ type: 'text', text: `Q&A DB: ${settings.resolvedDbPath}` }],
+        content: [{ type: 'text', text: 'Loaded model settings' }],
         structuredContent: { settings },
       };
     },
   );
 
   server.registerTool(
-    'app_save_qa_settings',
+    'app_save_model_settings',
     {
-      title: 'Save PDF Q&A Database & Model Settings',
-      description: 'App-only tool updating custom Q&A SQLite database path, ask mode, and custom model profiles.',
+      title: 'Save Translation Model Settings',
+      description: 'App-only tool updating custom translation model profiles.',
       inputSchema: {
-        qaDbPath: z.string().optional(),
-        askMode: z.enum(['auto', 'agy_session', 'custom_api']).optional(),
         activeProfileId: z.string().optional(),
         defaultSystemPrompt: z.string().optional(),
-        profiles: z.array(QaModelProfileSchema).optional(),
+        profiles: z.array(ModelProfileSchema).optional(),
       },
       _meta: APP_ONLY_META,
     },
     async (args) => {
-      const settings = qaStore.saveSettings(args);
+      const settings = modelSettings.saveSettings(args);
       return {
-        content: [{ type: 'text', text: `Saved Q&A settings (${settings.resolvedDbPath})` }],
+        content: [{ type: 'text', text: 'Saved model settings' }],
         structuredContent: { settings },
       };
     },
   );
 
   server.registerTool(
-    'app_test_qa_profile',
+    'app_test_model_profile',
     {
-      title: 'Test Custom Q&A Model Connection',
+      title: 'Test Translation Model Connection',
       description: 'App-only tool to send a tiny probe request to verify a custom LLM profile works.',
       inputSchema: {
-        profile: QaModelProfileSchema,
+        profile: ModelProfileSchema,
       },
       _meta: APP_ONLY_META,
     },
     async (args) => {
-      const res = await qaStore.testProfileConnection(args.profile);
+      const res = await modelSettings.testProfileConnection(args.profile);
       return {
         content: [{ type: 'text', text: res.ok ? `OK (${res.latencyMs}ms)` : `Failed: ${res.error}` }],
         structuredContent: res,

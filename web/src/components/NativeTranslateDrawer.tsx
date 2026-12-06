@@ -353,7 +353,7 @@ export const NativeTranslateDrawer: React.FC<NativeTranslateDrawerProps> = ({
           <div className="native-tex-field">
             <label>翻译引擎</label>
             <select
-              className="qa-field-input"
+              className="settings-field-input"
               value={engine}
               onChange={(e) => setEngine(e.target.value as TexTranslateEngine)}
             >
@@ -380,7 +380,7 @@ export const NativeTranslateDrawer: React.FC<NativeTranslateDrawerProps> = ({
               <div style={{ display: 'flex', gap: 6 }}>
                 <input
                   type="text"
-                  className="qa-field-input"
+                  className="settings-field-input"
                   placeholder="arXiv ID (如 2401.12345)"
                   value={arxivOverride}
                   onChange={(e) => setArxivOverride(e.target.value)}
@@ -397,7 +397,7 @@ export const NativeTranslateDrawer: React.FC<NativeTranslateDrawerProps> = ({
               {inspectResult?.sourceType === 'pdf_reverse_tex' && (
                 <input
                   type="text"
-                  className="qa-field-input"
+                  className="settings-field-input"
                   placeholder={`页码范围 (共 ${numPages} 页，如 all / 1-3)`}
                   value={pageRange}
                   onChange={(e) => setPageRange(e.target.value)}

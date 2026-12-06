@@ -1,10 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { MessageSquare, RotateCw, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MessageSquare, RotateCw } from 'lucide-react';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type {
   NormalizedRect,
   PdfAnnotation,
-  QaThreadSummary,
 } from '../../../src/types.js';
 import {
   computeCappedCanvasMetrics,
@@ -15,7 +14,7 @@ import {
 } from '../pdfEngine.js';
 import { buildContextSnippet } from '../contextAnchor.js';
 import { getRotatedPageSize, rotateNormalizedRect, unrotateNormalizedRect } from '../layoutMath.js';
-import { mergeLineRects } from '../rectUtils.js';
+import { fitHighlightRects, mergeLineRects } from '../rectUtils.js';
 import type { InteractionMode } from './Toolbar.js';
 
 export interface SearchHighlightRect {
@@ -59,7 +58,6 @@ interface PdfPageViewProps {
   allowRender?: boolean;
   previewDataUrl?: string;
   annotations: PdfAnnotation[];
-  qaSummaries?: Record<string, QaThreadSummary>;
   selectedAnnotationId: string | null;
   searchHighlights: SearchHighlightRect[];
   activeSearchMatchIndex: number;
@@ -69,11 +67,7 @@ interface PdfPageViewProps {
   onPageRendered?: (pageNumber: number) => void;
   onRenderError?: (pageNumber: number, message: string) => void;
   onTextOrAreaSelected: (draft: SelectionDraft) => void;
-  onOpenAnnotationFloat: (
-    ann: PdfAnnotation,
-    target: 'comment' | 'qa' | 'both',
-    anchor: { x: number; y: number },
-  ) => void;
+  onOpenAnnotationFloat: (ann: PdfAnnotation, anchor: { x: number; y: number }) => void;
   onOpenAnnotationSidebar: (ann: PdfAnnotation) => void;
   onOpenExternalUrl: (url: string) => void;
   onInternalJump: (dest: string | unknown[] | null | undefined, action?: string) => void;
@@ -94,7 +88,6 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
   allowRender = true,
   previewDataUrl,
   annotations,
-  qaSummaries,
   selectedAnnotationId,
   searchHighlights,
   activeSearchMatchIndex,
@@ -128,6 +121,25 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
   const annDownRef = useRef<{ x: number; y: number } | null>(null);
   const clickTimerRef = useRef<number | null>(null);
 
+  const highlightRects = useMemo(() => {
+    const lineRects: NormalizedRect[] = [];
+    const byAnnotation = new Map<string, NormalizedRect[]>();
+    for (const ann of annotations) {
+      if (ann.style !== 'highlight') continue;
+      const lines = mergeLineRects(ann.rects);
+      byAnnotation.set(ann.id, lines);
+      lineRects.push(...lines);
+    }
+    const fitted = fitHighlightRects(lineRects);
+    let offset = 0;
+    for (const [id, lines] of byAnnotation) {
+      const end = offset + lines.length;
+      byAnnotation.set(id, fitted.slice(offset, end).map((rect) => rotateNormalizedRect(rect, extraRotation)));
+      offset = end;
+    }
+    return byAnnotation;
+  }, [annotations, extraRotation]);
+
   useEffect(
     () => () => {
       if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
@@ -135,11 +147,7 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
     [],
   );
 
-  const scheduleSingleOrDoubleClick = (
-    e: React.MouseEvent,
-    ann: PdfAnnotation,
-    target: 'comment' | 'qa' | 'both',
-  ) => {
+  const scheduleSingleOrDoubleClick = (e: React.MouseEvent, ann: PdfAnnotation) => {
     e.stopPropagation();
     const clickX = e.clientX;
     const clickY = e.clientY;
@@ -151,7 +159,7 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
       clickTimerRef.current = null;
       const sel = window.getSelection()?.toString().trim();
       if (sel) return;
-      onOpenAnnotationFloat(ann, target, { x: clickX, y: clickY });
+      onOpenAnnotationFloat(ann, { x: clickX, y: clickY });
     }, 210);
   };
 
@@ -822,6 +830,7 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
     <div
       ref={wrapperRef}
       data-page-number={pageNumber}
+      data-page-rotation={extraRotation}
       className={`pdf-page-wrapper mode-${mode} ${darkPaper ? 'dark-paper-mode' : ''}`}
       style={{ width: cssWidth, height: cssHeight }}
       onMouseDown={handleMouseDown}
@@ -906,73 +915,46 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
       <div className="annotation-overlay-layer">
         {annotations.map((ann) => {
           const isActive = ann.id === selectedAnnotationId;
-          const qaSummary = qaSummaries?.[ann.id];
-          const hasQaBadge = Boolean(qaSummary && qaSummary.messageCount > 0);
-          const qaCountText = qaSummary
-            ? qaSummary.pendingCount > 0
-              ? `${qaSummary.messageCount}…`
-              : `${qaSummary.messageCount}`
-            : '';
 
           if (ann.style === 'note') {
             const pt = rotateNormalizedRect(ann.rects[0] ?? { x: 0.9, y: 0.1, w: 0.03, h: 0.03 }, extraRotation);
             return (
-              <React.Fragment key={ann.id}>
-                <div
-                  className={`ann-pin c-${ann.color} ${isActive ? 'active' : ''}`}
-                  style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
-                  title={`${ann.comment ? `批注：${ann.comment}\n` : ''}单击打开浮窗 · 双击打开右侧总览`}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    annDownRef.current = { x: e.clientX, y: e.clientY };
-                  }}
-                  onClick={(e) => {
-                    const down = annDownRef.current;
-                    annDownRef.current = null;
-                    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
-                    scheduleSingleOrDoubleClick(e, ann, 'comment');
-                  }}
-                  onDoubleClick={(e) => triggerDoubleClickSidebar(e, ann)}
-                >
-                  <MessageSquare size={12} />
-                </div>
-                {hasQaBadge && (
-                  <span
-                    className={`ann-qa-dot ${qaSummary?.pendingCount ? 'pending' : ''}`}
-                    style={{
-                      left: `clamp(2px, calc(${pt.x * 100}% + 12px), calc(100% - 46px))`,
-                      top: `clamp(2px, calc(${pt.y * 100}% - 12px), calc(100% - 20px))`,
-                    }}
-                    title={`AI 问答（${qaSummary?.messageCount} 条消息）· 单击打开问答浮窗 · 双击打开总览`}
-                    onClick={(e) => scheduleSingleOrDoubleClick(e, ann, 'qa')}
-                    onDoubleClick={(e) => triggerDoubleClickSidebar(e, ann)}
-                  >
-                    <Sparkles size={10} strokeWidth={2.2} />
-                    <span>{qaCountText}</span>
-                  </span>
-                )}
-              </React.Fragment>
+              <div
+                key={ann.id}
+                className={`ann-pin c-${ann.color} ${isActive ? 'active' : ''}`}
+                style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+                title={`${ann.comment ? `批注：${ann.comment}\n` : ''}单击打开浮窗 · 双击打开右侧总览`}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  annDownRef.current = { x: e.clientX, y: e.clientY };
+                }}
+                onClick={(e) => {
+                  const down = annDownRef.current;
+                  annDownRef.current = null;
+                  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+                  scheduleSingleOrDoubleClick(e, ann);
+                }}
+                onDoubleClick={(e) => triggerDoubleClickSidebar(e, ann)}
+              >
+                <MessageSquare size={12} />
+              </div>
             );
           }
 
-          const rotatedAnnRects = ann.rects.map((r) => rotateNormalizedRect(r, extraRotation));
-          const displayRects =
-            ann.style === 'highlight' || ann.style === 'underline' || ann.style === 'strike'
-              ? mergeLineRects(rotatedAnnRects)
-              : rotatedAnnRects;
+          const rotatedAnnRects = highlightRects.get(ann.id) ?? ann.rects.map((r) => rotateNormalizedRect(r, extraRotation));
+          const displayRects = ann.style === 'underline' || ann.style === 'strike'
+            ? mergeLineRects(rotatedAnnRects)
+            : rotatedAnnRects;
           const firstRect = displayRects[0];
-          const hasCommentBadge = Boolean(firstRect && (ann.comment.trim() || ann.replies.length > 0));
+          const hasComment = Boolean(ann.comment.trim() || ann.replies.length > 0);
           return (
             <React.Fragment key={ann.id}>
               {displayRects.map((r, idx) => {
-                const padTop = ann.style === 'highlight' ? r.h * 0.05 : 0;
-                const padBottom =
-                  ann.style === 'highlight' ? r.h * 0.14 : ann.style === 'underline' ? r.h * 0.12 : 0;
-                const padX = ann.style === 'highlight' ? Math.min(0.002, r.h * 0.1) : 0;
-                const drawX = Math.max(0, r.x - padX);
-                const drawY = Math.max(0, r.y - padTop);
-                const drawW = Math.min(1 - drawX, r.w + padX * 2);
-                const drawH = Math.min(1 - drawY, r.h + padTop + padBottom);
+                const padBottom = ann.style === 'underline' ? r.h * 0.12 : 0;
+                const drawX = Math.max(0, r.x);
+                const drawY = Math.max(0, r.y);
+                const drawW = Math.min(1 - drawX, r.w);
+                const drawH = Math.min(1 - drawY, r.h + padBottom);
                 return (
                 <div
                   key={`${ann.id}_${idx}`}
@@ -997,7 +979,7 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
                     const down = annDownRef.current;
                     annDownRef.current = null;
                     if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
-                    scheduleSingleOrDoubleClick(e, ann, 'comment');
+                    scheduleSingleOrDoubleClick(e, ann);
                   }}
                   onDoubleClick={(e) => triggerDoubleClickSidebar(e, ann)}
                 >
@@ -1012,38 +994,23 @@ export const PdfPageView: React.FC<PdfPageViewProps> = ({
                 </div>
                 );
               })}
-              {(hasCommentBadge || hasQaBadge) && firstRect && (
+              {hasComment && firstRect && (
                 <div
                   className="ann-badges-row"
                   style={{
-                    left: `clamp(2px, calc(${(firstRect.x + firstRect.w) * 100}% - 4px), calc(100% - ${
-                      hasCommentBadge && hasQaBadge ? 72 : 44
-                    }px))`,
+                    left: `clamp(2px, calc(${(firstRect.x + firstRect.w) * 100}% - 4px), calc(100% - 44px))`,
                     top: `clamp(2px, calc(${firstRect.y * 100}% - 10px), calc(100% - 20px))`,
                   }}
                 >
-                  {hasCommentBadge && (
-                    <span
-                      className={`ann-comment-dot c-${ann.color}`}
-                      title={`批注：${ann.comment || '查看批注'}\n单击打开批注浮窗 · 双击打开总览`}
-                      onClick={(e) => scheduleSingleOrDoubleClick(e, ann, 'comment')}
-                      onDoubleClick={(e) => triggerDoubleClickSidebar(e, ann)}
-                    >
-                      <MessageSquare size={10} strokeWidth={2.2} />
-                      {ann.replies.length > 0 && <span>{ann.replies.length + 1}</span>}
-                    </span>
-                  )}
-                  {hasQaBadge && (
-                    <span
-                      className={`ann-qa-dot ${qaSummary?.pendingCount ? 'pending' : ''}`}
-                      title={`AI 问答（${qaSummary?.messageCount} 条记录）\n单击打开 AI 问答浮窗 · 双击打开总览`}
-                      onClick={(e) => scheduleSingleOrDoubleClick(e, ann, 'qa')}
-                      onDoubleClick={(e) => triggerDoubleClickSidebar(e, ann)}
-                    >
-                      <Sparkles size={10} strokeWidth={2.2} />
-                      <span>{qaCountText}</span>
-                    </span>
-                  )}
+                  <span
+                    className={`ann-comment-dot c-${ann.color}`}
+                    title={`批注：${ann.comment || '查看批注'}\n单击打开批注浮窗 · 双击打开总览`}
+                    onClick={(e) => scheduleSingleOrDoubleClick(e, ann)}
+                    onDoubleClick={(e) => triggerDoubleClickSidebar(e, ann)}
+                  >
+                    <MessageSquare size={10} strokeWidth={2.2} />
+                    {ann.replies.length > 0 && <span>{ann.replies.length + 1}</span>}
+                  </span>
                 </div>
               )}
             </React.Fragment>

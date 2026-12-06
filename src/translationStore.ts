@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { QaStore } from './qaStore.js';
+import type { ModelSettingsStore } from './modelSettingsStore.js';
 import type {
   BilingualSegmentInput,
   BilingualTranslationEntry,
@@ -45,7 +45,7 @@ export class TranslationStore {
 
   constructor(
     private readonly dataDir: string,
-    private readonly qaStore: QaStore,
+    private readonly modelSettings: ModelSettingsStore,
   ) {
     fs.mkdirSync(dataDir, { recursive: true });
     this.dbPath = path.join(dataDir, 'translations.sqlite');
@@ -276,12 +276,12 @@ export class TranslationStore {
     const cleanDoc = sanitizeDocId(params.docId) || 'selection';
     const targetLang: TranslateTargetLang = params.targetLang === 'en' ? 'en' : 'zh-CN';
     const requestedEngine: TranslateEngineMode = params.engine ?? 'auto';
-    const profile = this.qaStore.getActiveProfile(params.profileId);
+    const profile = this.modelSettings.getActiveProfile(params.profileId);
 
     let effectiveEngine: 'custom_api' | 'free_mt';
     if (requestedEngine === 'custom_api') {
       if (!profile) {
-        throw new Error('尚未配置自定义 LLM API。请先在「问答库与模型设置」添加模型，或切换为「免配直译」。');
+        throw new Error('尚未配置自定义 LLM API。请先在「翻译模型设置」添加模型，或切换为「免配直译」。');
       }
       effectiveEngine = 'custom_api';
     } else if (requestedEngine === 'free_mt') {
@@ -480,7 +480,7 @@ export class TranslationStore {
       const userPrompt = single.text.trim()
         ? `请将以下内容翻译为${langDesc}，仅输出译文正文，不要加前后导语：\n\n${single.text.trim()}`
         : `请识别截图中的公式、图表或文字，并将其翻译/转写为${langDesc}（保留关键公式与术语原貌）。`;
-      const reply = await this.qaStore.completePromptWithProfile({
+      const reply = await this.modelSettings.completePromptWithProfile({
         profile: params.profile,
         systemPrompt: sysPrompt,
         userPrompt,
@@ -498,7 +498,7 @@ export class TranslationStore {
       `请将下列 ${params.items.length} 个带编号标记的学术段落逐一翻译为${langDesc}。\n` +
       `必须严格保留对应的 <<<SEG:i>>> 和 <<<END:i>>> 标记包裹每一段译文，不要合并或遗漏段落：\n\n${packed}`;
 
-    const reply = await this.qaStore.completePromptWithProfile({
+    const reply = await this.modelSettings.completePromptWithProfile({
       profile: params.profile,
       systemPrompt: sysPrompt,
       userPrompt: batchPrompt,
@@ -519,7 +519,7 @@ export class TranslationStore {
         if (out.has(item.segmentId)) continue;
         const text = item.text.trim();
         if (!text) continue;
-        const replySingle = await this.qaStore.completePromptWithProfile({
+        const replySingle = await this.modelSettings.completePromptWithProfile({
           profile: params.profile,
           systemPrompt: sysPrompt,
           userPrompt: `请将以下段落翻译为${langDesc}，仅输出译文：\n\n${text}`,
@@ -615,7 +615,7 @@ export class TranslationStore {
           mmParts.push(txt);
         } catch (err) {
           throw new Error(
-            `免配翻译接口暂时不可达（${err instanceof Error ? err.message : String(err)}）。请在「问答库与模型设置」配置自定义模型，或点击「交由对话翻译」。`,
+            `免配翻译接口暂时不可达（${err instanceof Error ? err.message : String(err)}）。请在「翻译模型设置」配置自定义模型，或点击「交由对话翻译」。`,
           );
         } finally {
           clearTimeout(timer);

@@ -62,7 +62,7 @@ function handshake(socket: Socket): Promise<string> {
 function configKey(options: CoreOptions) {
   return createHash('sha256').update(JSON.stringify([
     options.libraryRoot ? path.resolve(options.libraryRoot).toLowerCase() : '',
-    options.qaDbPath ? path.resolve(options.qaDbPath).toLowerCase() : '',
+    '', // Retain the empty slot in the v2 handshake for existing clients.
   ])).digest('hex');
 }
 
@@ -161,7 +161,7 @@ export async function connectCorePipe(options: CoreOptions, launch: () => void, 
     } catch {
       socket?.destroy();
       if (rejected && attempt >= 5) {
-        throw new Error('共享核心服务正在运行，但文献库或问答库的启动配置不同');
+        throw new Error('共享核心服务正在运行，但启动配置不同');
       }
       if (attempt === 0) launch();
       await delay(100);

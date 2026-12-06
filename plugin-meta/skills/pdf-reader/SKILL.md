@@ -42,8 +42,6 @@ The **PDF Reader** plugin provides a complete local SQLite literature library (i
 | `list_pdf_annotations` | `path` or `docId` (optional), `page` (optional), `status` (`open`/`resolved`/`outdated`/`all`) | Returns saved highlights, underlines, area boxes, sticky notes, quotes, and comment threads. |
 | `add_pdf_annotation` | `path` or `docId`, `page`, `comment`, `quote`, `style`, `color` | Adds a persistent note/annotation from the agent to a PDF page. |
 | `reply_pdf_annotation` | `docId`, `annotationId`, `text`, `resolve` (optional) | Replies to an annotation thread; set `resolve: true` to mark resolved. |
-| `reply_pdf_qa` | `docId`, `annotationId`, `answer`, `threadTitle` (optional) | Syncs the AI assistant answer back into the highlight/area floating Q&A popover and unified SQLite Q&A database. |
-| `list_pdf_qa` | `docId`/`path`/`annotationId`/`query` (optional) | Searches or retrieves multi-turn highlight/area AI Q&A threads from the unified Q&A SQLite database. |
 | `resolve_pdf_annotation` | `path` or `docId`, `annotationId`, `status`, `reply` | Marks an annotation resolved/open/outdated. |
 | `delete_pdf_annotation` | `docId`, `annotationId` | Removes a saved annotation by ID. |
 
@@ -51,7 +49,7 @@ The **PDF Reader** plugin provides a complete local SQLite literature library (i
 
 1. **Opening a PDF for the user (Main Conversation ONLY)**:
    - Call `open_pdf(path="<absolute or workspace path>", page=1)` **only from the top-level main conversation** — Antigravity automatically opens the PDF Reader in the side panel bound to that conversation.
-   - **Never call `open_pdf` from inside a subagent**; otherwise Antigravity binds the PDF Reader panel to the subagent's conversation, causing the user's "插入对话框" / "直接发送" comments to land in the subagent instead of the main conversation. Subagents should return the PDF path to the main agent instead.
+   - **Never call `open_pdf` from inside a subagent**; otherwise Antigravity binds the PDF Reader panel to the subagent's conversation, causing the user's "插入对话框" comments to land in the subagent instead of the main conversation. Subagents should return the PDF path to the main agent instead.
 2. **Answering questions about user annotations or quotes**:
    - If the user attached quotes/comments via the PDF Reader's **「插入对话框」** button, they are already in your prompt context (and area crops may be attached as `pdf-reader://snip/...` image resources you can read via `read_resource`).
    - If the user asks about *all* their comments or says "看下我在这个 PDF 里标的批注", call `list_pdf_annotations` first so you have the exact up-to-date ground truth.

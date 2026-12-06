@@ -4,10 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Bundle the Claude-side MCP server. `src/` is imported straight from the AGY plugin
-// source tree so there is exactly one implementation of LibraryStore / PdfStore / QaStore.
+// source tree so there is exactly one implementation of LibraryStore / PdfStore.
 //
 // We add a SQLite busy-timeout via a tiny plugin (source → source) so that when Claude
-// Code and Antigravity hold library.sqlite / qa-history.sqlite open at the same time,
+// Code and Antigravity hold library.sqlite open at the same time,
 // a writer waits instead of failing with SQLITE_BUSY. This is applied ONLY to the
 // Claude bundle — the AGY plugin's own dist/ is untouched.
 
@@ -17,7 +17,7 @@ const SQLITE_TIMEOUT_OPTION = '{ timeout: 10_000 }';
 const sqliteBusyTimeoutPlugin = {
   name: 'sqlite-busy-timeout',
   setup(build) {
-    build.onLoad({ filter: /[\\/]src[\\/](libraryStore|qaStore)\.ts$/ }, async (args) => {
+    build.onLoad({ filter: /[\\/]src[\\/]libraryStore\.ts$/ }, async (args) => {
       let contents = await fs.promises.readFile(args.path, 'utf-8');
       // new DatabaseSync(<expr>)  →  new DatabaseSync(<expr>, { timeout: 10_000 })
       // Only for writable connections (readOnly ones already pass an options object).

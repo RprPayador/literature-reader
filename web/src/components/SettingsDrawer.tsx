@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
-  Database,
   FolderCog,
   Languages,
   Loader2,
@@ -17,7 +16,6 @@ import type {
   FigureTextMode,
   PageLayoutMode,
   PdfFitMode,
-  QaAskRouteMode,
   QaModelProfile,
   QaProviderType,
   QaSettings,
@@ -27,7 +25,7 @@ import type {
 } from '../../../src/types.js';
 import type { HostCapabilitiesSummary, McpBridge } from '../mcpBridge.js';
 
-export type SettingsTabKey = 'reading' | 'translate' | 'qa' | 'library';
+export type SettingsTabKey = 'reading' | 'translate' | 'model' | 'library';
 
 interface SettingsDrawerProps {
   bridge: McpBridge;
@@ -71,16 +69,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [prefs, setPrefs] = useState<ReaderPreferences>(readerSettings);
   const [savingPrefs, setSavingPrefs] = useState(false);
 
-  // Q&A settings state
-  const [dbPathDraft, setDbPathDraft] = useState(qaSettings?.qaDbPath ?? '');
-  const [resolvedDbPath, setResolvedDbPath] = useState(qaSettings?.resolvedDbPath ?? '');
-  const [askModeDraft, setAskModeDraft] = useState<QaAskRouteMode>(qaSettings?.askMode ?? 'auto');
-  const [activeProfileIdDraft, setActiveProfileIdDraft] = useState(qaSettings?.activeProfileId ?? '');
-  const [systemPromptDraft, setSystemPromptDraft] = useState(qaSettings?.defaultSystemPrompt ?? '');
+  // Translation model profiles
+  const [activeProfileIdDraft, setActiveProfileIdDraft] = useState(qaSettings?.activeProfileId ?? qaSettings?.profiles[0]?.id ?? '');
   const [profilesDraft, setProfilesDraft] = useState<QaModelProfile[]>(qaSettings?.profiles ?? []);
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
   const [testingProfileId, setTestingProfileId] = useState<string | null>(null);
-  const [savingQa, setSavingQa] = useState(false);
+  const [savingModelSettings, setSavingModelSettings] = useState(false);
+  const [modelLoadFailed, setModelLoadFailed] = useState(false);
+  const needsModelSettings = caps.canCallServerTools && !qaSettings;
 
   // Library root + Cache state
   const [libRootDraft, setLibRootDraft] = useState('');
@@ -93,27 +89,32 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   }, [readerSettings]);
 
   useEffect(() => {
-    if (!caps.canCallServerTools) return;
-    bridge
-      .getQaSettings()
-      .then((s) => {
-        onQaSettingsSaved(s);
-        setDbPathDraft(s.qaDbPath ?? '');
-        setResolvedDbPath(s.resolvedDbPath ?? '');
-        setAskModeDraft(s.askMode);
-        setActiveProfileIdDraft(s.activeProfileId ?? s.profiles[0]?.id ?? '');
-        setSystemPromptDraft(s.defaultSystemPrompt ?? '');
-        setProfilesDraft(s.profiles ?? []);
-      })
-      .catch(() => {});
+    if (!qaSettings) return;
+    setActiveProfileIdDraft(qaSettings.activeProfileId ?? qaSettings.profiles[0]?.id ?? '');
+    setProfilesDraft(qaSettings.profiles);
+  }, [qaSettings]);
 
+  useEffect(() => {
+    if (tab !== 'model' || !needsModelSettings) return;
+    let cancelled = false;
+    setModelLoadFailed(false);
+    void bridge.getModelSettings().then((settings) => {
+      if (!cancelled) onQaSettingsSaved(settings);
+    }).catch(() => {
+      if (!cancelled) setModelLoadFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [bridge, needsModelSettings, onQaSettingsSaved, tab]);
+
+  useEffect(() => {
+    if (!caps.canCallServerTools) return;
     bridge
       .litGetOverview({ limit: 1 })
       .then((ov) => {
         if (ov?.config?.libraryRoot) setLibRootDraft(ov.config.libraryRoot);
       })
       .catch(() => {});
-  }, [bridge, caps.canCallServerTools]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bridge, caps.canCallServerTools]);
 
   const updatePref = async (patch: Partial<ReaderPreferences>) => {
     const optimistic = { ...prefs, ...patch };
@@ -150,30 +151,26 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     setEditingProfileId(id);
   };
 
-  const handleSaveQa = async () => {
-    setSavingQa(true);
+  const handleSaveModelSettings = async () => {
+    setSavingModelSettings(true);
     try {
-      const saved = await bridge.saveQaSettings({
-        qaDbPath: dbPathDraft.trim(),
-        askMode: askModeDraft,
+      const saved = await bridge.saveModelSettings({
         activeProfileId: activeProfileIdDraft || profilesDraft[0]?.id,
-        defaultSystemPrompt: systemPromptDraft.trim(),
         profiles: profilesDraft,
       });
       onQaSettingsSaved(saved);
-      setResolvedDbPath(saved.resolvedDbPath ?? '');
-      onShowToast('问答与模型设置已保存');
+      onShowToast('模型配置已保存');
     } catch (err) {
       onShowToast(`保存失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setSavingQa(false);
+      setSavingModelSettings(false);
     }
   };
 
   const handleTestProfile = async (profile: QaModelProfile) => {
     setTestingProfileId(profile.id);
     try {
-      const res = await bridge.testQaProfile(profile);
+      const res = await bridge.testModelProfile(profile);
       onShowToast(res.ok ? `连接成功 (${res.latencyMs}ms)` : `连接失败：${res.error}`);
     } catch (err) {
       onShowToast(`测试失败：${err instanceof Error ? err.message : String(err)}`);
@@ -239,8 +236,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </button>
         <button
           type="button"
-          className={`drawer-status-tab ${tab === 'qa' ? 'active' : ''}`}
-          onClick={() => setTab('qa')}
+          className={`drawer-status-tab ${tab === 'model' ? 'active' : ''}`}
+          onClick={() => setTab('model')}
         >
           <Sparkles size={11} /> 模型
         </button>
@@ -256,8 +253,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       <div className="drawer-scroll" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 12 }}>
         {tab === 'reading' && (
           <>
-            <div className="qa-settings-section">
-              <div className="qa-section-title">页面布局</div>
+            <div className="settings-section">
+              <div className="settings-section-title">页面布局</div>
               <div className="settings-seg-group">
                 {(
                   [
@@ -278,8 +275,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
             </div>
 
-            <div className="qa-settings-section">
-              <div className="qa-section-title">打开 PDF 默认方式</div>
+            <div className="settings-section">
+              <div className="settings-section-title">打开 PDF 默认方式</div>
               <div className="settings-seg-group">
                 {(
                   [
@@ -299,8 +296,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
             </div>
 
-            <div className="qa-settings-section">
-              <div className="qa-section-title">默认缩放模式</div>
+            <div className="settings-section">
+              <div className="settings-section-title">默认缩放模式</div>
               <div className="settings-seg-group">
                 {(
                   [
@@ -334,8 +331,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               )}
             </div>
 
-            <div className="qa-settings-section">
-              <div className="qa-section-title">性能与显示</div>
+            <div className="settings-section">
+              <div className="settings-section-title">性能与显示</div>
               <div className="settings-seg-group">
                 {(
                   [
@@ -386,8 +383,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
         {tab === 'translate' && (
           <>
-            <div className="qa-settings-section">
-              <div className="qa-section-title">默认输出格式</div>
+            <div className="settings-section">
+              <div className="settings-section-title">默认输出格式</div>
               <div className="settings-seg-group">
                 {(
                   [
@@ -407,8 +404,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
             </div>
 
-            <div className="qa-settings-section">
-              <div className="qa-section-title">图表文字处理</div>
+            <div className="settings-section">
+              <div className="settings-section-title">图表文字处理</div>
               <div className="settings-seg-group">
                 {(
                   [
@@ -429,10 +426,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
             </div>
 
-            <div className="qa-settings-section">
-              <div className="qa-section-title">默认翻译引擎</div>
+            <div className="settings-section">
+              <div className="settings-section-title">默认翻译引擎</div>
               <select
-                className="qa-field-input"
+                className="settings-field-input"
                 value={prefs.defaultTranslateEngine}
                 onChange={(e) =>
                   void updatePref({ defaultTranslateEngine: e.target.value as TranslateEngineMode })
@@ -444,7 +441,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </select>
             </div>
 
-            <div className="qa-settings-section">
+            <div className="settings-section">
               <label className="native-tex-check">
                 <input
                   type="checkbox"
@@ -465,44 +462,17 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           </>
         )}
 
-        {tab === 'qa' && (
+        {tab === 'model' && needsModelSettings && (
+          <div className="empty-state">
+            {modelLoadFailed ? '无法加载模型配置，请切换标签后重试。' : '正在加载模型配置...'}
+          </div>
+        )}
+
+        {tab === 'model' && !needsModelSettings && (
           <>
-            <div className="qa-settings-section">
-              <div className="qa-section-title">
-                <Database size={12} /> 问答数据库 (SQLite)
-              </div>
-              <input
-                className="qa-field-input"
-                placeholder="留空使用默认路径"
-                value={dbPathDraft}
-                onChange={(e) => setDbPathDraft(e.target.value)}
-              />
-              {resolvedDbPath && <div className="qa-hint-text">{resolvedDbPath}</div>}
-            </div>
-
-            <div className="qa-settings-section">
-              <div className="qa-section-title">问答路由</div>
-              <select
-                className="qa-field-input"
-                value={askModeDraft}
-                onChange={(e) => setAskModeDraft(e.target.value as QaAskRouteMode)}
-              >
-                <option value="auto">自动选择</option>
-                <option value="agy_session">当前对话 AI</option>
-                <option value="custom_api">自定义 API</option>
-              </select>
-              <textarea
-                className="popover-textarea"
-                style={{ minHeight: 46, fontSize: 11.5 }}
-                placeholder="系统提示词（可选）"
-                value={systemPromptDraft}
-                onChange={(e) => setSystemPromptDraft(e.target.value)}
-              />
-            </div>
-
-            <div className="qa-settings-section">
+            <div className="settings-section">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="qa-section-title">API 模型 ({profilesDraft.length})</span>
+                <span className="settings-section-title">API 模型 ({profilesDraft.length})</span>
                 <button type="button" className="mini-btn accent" onClick={() => addNewProfile()}>
                   <Plus size={11} /> 新增
                 </button>
@@ -512,7 +482,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   <button
                     key={preset.label}
                     type="button"
-                    className="qa-chip-btn"
+                    className="model-preset-btn"
                     onClick={() => addNewProfile(preset)}
                   >
                     + {preset.label}
@@ -523,12 +493,12 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 const isEditing = editingProfileId === p.id;
                 const isActive = activeProfileIdDraft === p.id;
                 return (
-                  <div key={p.id} className={`qa-profile-card ${isActive ? 'active' : ''}`}>
+                  <div key={p.id} className={`model-profile-card ${isActive ? 'active' : ''}`}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
                         <input
                           type="radio"
-                          name="settings-qa-profile"
+                          name="settings-model-profile"
                           checked={isActive}
                           onChange={() => setActiveProfileIdDraft(p.id)}
                         />
@@ -540,7 +510,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           type="button"
                           className="mini-btn"
                           onClick={() => void handleTestProfile(p)}
-                          disabled={testingProfileId === p.id}
+                          disabled={!caps.canCallServerTools || testingProfileId === p.id}
                         >
                           {testingProfileId === p.id ? <Loader2 size={11} className="spin" /> : <Wifi size={11} />} 测试
                         </button>
@@ -565,9 +535,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       </div>
                     </div>
                     {isEditing && (
-                      <div className="qa-profile-form">
+                      <div className="model-profile-form">
                         <input
-                          className="qa-field-input"
+                          className="settings-field-input"
                           placeholder="名称"
                           value={p.name}
                           onChange={(e) =>
@@ -575,7 +545,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           }
                         />
                         <select
-                          className="qa-field-input"
+                          className="settings-field-input"
                           value={p.provider}
                           onChange={(e) =>
                             setProfilesDraft((prev) =>
@@ -588,7 +558,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           <option value="anthropic">Anthropic</option>
                         </select>
                         <input
-                          className="qa-field-input"
+                          className="settings-field-input"
                           placeholder="Base URL"
                           value={p.baseUrl}
                           onChange={(e) =>
@@ -596,7 +566,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           }
                         />
                         <input
-                          className="qa-field-input"
+                          className="settings-field-input"
                           placeholder="Model ID"
                           value={p.model}
                           onChange={(e) =>
@@ -605,7 +575,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                         />
                         <input
                           type="password"
-                          className="qa-field-input"
+                          className="settings-field-input"
                           placeholder="API Key"
                           value={p.apiKey}
                           onChange={(e) =>
@@ -617,8 +587,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   </div>
                 );
               })}
-              <button type="button" className="primary-btn" disabled={savingQa} onClick={() => void handleSaveQa()}>
-                {savingQa ? '保存中...' : '保存模型配置'}
+              <button type="button" className="primary-btn" disabled={!caps.canCallServerTools || savingModelSettings} onClick={() => void handleSaveModelSettings()}>
+                {savingModelSettings ? '保存中...' : '保存模型配置'}
               </button>
             </div>
           </>
@@ -626,10 +596,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
         {tab === 'library' && (
           <>
-            <div className="qa-settings-section">
-              <div className="qa-section-title">文献库根目录</div>
+            <div className="settings-section">
+              <div className="settings-section-title">文献库根目录</div>
               <input
-                className="qa-field-input"
+                className="settings-field-input"
                 placeholder="例如 D:\Literature"
                 value={libRootDraft}
                 onChange={(e) => setLibRootDraft(e.target.value)}
@@ -652,8 +622,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </button>
             </div>
 
-            <div className="qa-settings-section">
-              <div className="qa-section-title">缓存管理</div>
+            <div className="settings-section">
+              <div className="settings-section-title">缓存管理</div>
               <button
                 type="button"
                 className="mini-btn"

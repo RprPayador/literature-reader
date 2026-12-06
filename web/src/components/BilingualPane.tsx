@@ -262,7 +262,7 @@ export const BilingualPane: React.FC<BilingualPaneProps> = ({
             type="button"
             className="mini-btn"
             onClick={onOpenModelSettings}
-            title="配置自定义翻译/问答 LLM API"
+            title="配置自定义翻译模型 API"
             style={{ marginLeft: 'auto' }}
           >
             <Sparkles size={11} /> 模型
@@ -275,7 +275,7 @@ export const BilingualPane: React.FC<BilingualPaneProps> = ({
           <div className="empty-state">正在解析本页排版与段落...</div>
         ) : paragraphs.length === 0 ? (
           <div className="empty-state">
-            本页未提取到可选文字（可能是纯扫描图片页，可用顶部「框选区域」框选后直接点「翻译」或「问 AI」）。
+            本页未提取到可选文字（可能是纯扫描图片页，可用顶部「框选区域」框选后点击「翻译」）。
           </div>
         ) : (
           paragraphs.map((p) => {

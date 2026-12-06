@@ -32,12 +32,8 @@ import type {
   PdfAnnotation,
   PdfBootstrapPayload,
   PdfDocumentRecord,
-  QaAskRouteMode,
-  QaMessage,
   QaModelProfile,
   QaSettings,
-  QaThread,
-  QaThreadSummary,
   BilingualSegmentInput,
   BilingualTranslationEntry,
   FigureTextMode,
@@ -171,6 +167,7 @@ function extractResultText(content: unknown): string {
 export class McpBridge {
   private app: App | null = null;
   private readonly readerHost = detectReaderHost();
+  readonly isOrcaHost = this.readerHost?.kind === 'orca';
   private localInit?: Promise<HostCapabilitiesSummary>;
   private localHandlers?: BridgeEventHandlers;
   private semaphore = new Semaphore(3);
@@ -460,7 +457,6 @@ export class McpBridge {
   ): Promise<{
     doc: PdfDocumentRecord;
     annotations: PdfAnnotation[];
-    qaSummaries?: Record<string, QaThreadSummary>;
     recentDocs: PdfDocumentRecord[];
     bootstrap?: PdfBootstrapPayload;
     previewDataUrl?: string | null;
@@ -534,7 +530,6 @@ export class McpBridge {
   }): Promise<{
     doc: PdfDocumentRecord;
     annotations: PdfAnnotation[];
-    qaSummaries?: Record<string, QaThreadSummary>;
     recentDocs: PdfDocumentRecord[];
   }> {
     return this.callTool('app_register_opaque_doc', params);
@@ -780,26 +775,23 @@ export class McpBridge {
     doc: PdfDocumentRecord | null;
     previewDataUrl: string | null;
     annotations: PdfAnnotation[];
-    qaSummaries: Record<string, QaThreadSummary>;
   }> {
     if (!this.connected || !this.caps.canCallServerTools) {
-      return { doc: null, previewDataUrl: null, annotations: [], qaSummaries: {} };
+      return { doc: null, previewDataUrl: null, annotations: [] };
     }
     try {
       const res = await this.callTool<{
         doc: PdfDocumentRecord | null;
         previewDataUrl?: string | null;
         annotations?: PdfAnnotation[];
-        qaSummaries?: Record<string, QaThreadSummary>;
       }>('app_get_doc_hint', { name });
       return {
         doc: res.doc ?? null,
         previewDataUrl: res.previewDataUrl ?? null,
         annotations: Array.isArray(res.annotations) ? res.annotations : [],
-        qaSummaries: res.qaSummaries ?? {},
       };
     } catch {
-      return { doc: null, previewDataUrl: null, annotations: [], qaSummaries: {} };
+      return { doc: null, previewDataUrl: null, annotations: [] };
     }
   }
 
@@ -1119,69 +1111,27 @@ export class McpBridge {
   }
 
   // ==========================================================================
-  // Highlight AI Q&A & Configurable Database App Tools
+  // 翻译模型设置
   // ==========================================================================
 
-  async getQaThreads(params?: {
-    docId?: string;
-    annotationId?: string;
-    query?: string;
-    limit?: number;
-  }): Promise<{ threads: QaThread[]; summaries: Record<string, QaThreadSummary>; snapshotDataUrl?: string | null }> {
-    return this.callTool('app_get_qa_threads', params ?? {});
-  }
-
-  async askQa(params: {
-    docId: string;
-    docName?: string;
-    docPath?: string;
-    annotationId: string;
-    page: number;
-    quote?: string;
-    context?: string;
-    section?: string;
-    hasSnapshot?: boolean;
-    question: string;
-    mode: 'agy_session' | 'custom_api' | 'record_only';
-    profileId?: string;
-    sessionLabel?: string;
-  }): Promise<{
-    thread: QaThread;
-    userMessage: QaMessage;
-    assistantMessage: QaMessage | null;
-    summary: QaThreadSummary | null;
-  }> {
-    return this.callTool('app_ask_qa', params);
-  }
-
-  async deleteQaMessage(params: {
-    docId: string;
-    annotationId: string;
-    messageId?: string;
-  }): Promise<{ ok: boolean; thread: QaThread | null; summaries: Record<string, QaThreadSummary> }> {
-    return this.callTool('app_delete_qa_message', params);
-  }
-
-  async getQaSettings(): Promise<QaSettings> {
-    const res = await this.callTool<{ settings: QaSettings }>('app_get_qa_settings', {});
+  async getModelSettings(): Promise<QaSettings> {
+    const res = await this.callTool<{ settings: QaSettings }>('app_get_model_settings', {});
     return res.settings;
   }
 
-  async saveQaSettings(params: {
-    qaDbPath?: string;
-    askMode?: QaAskRouteMode;
+  async saveModelSettings(params: {
     activeProfileId?: string;
     defaultSystemPrompt?: string;
     profiles?: QaModelProfile[];
   }): Promise<QaSettings> {
-    const res = await this.callTool<{ settings: QaSettings }>('app_save_qa_settings', params);
+    const res = await this.callTool<{ settings: QaSettings }>('app_save_model_settings', params);
     return res.settings;
   }
 
-  async testQaProfile(
+  async testModelProfile(
     profile: QaModelProfile,
   ): Promise<{ ok: boolean; reply?: string; latencyMs: number; error?: string }> {
-    return this.callTool('app_test_qa_profile', { profile });
+    return this.callTool('app_test_model_profile', { profile });
   }
 
   // ==========================================================================

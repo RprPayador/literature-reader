@@ -13,6 +13,8 @@ async function copy(from, to) {
 async function assemble(host, entry) {
   const output = path.join(root, `dist-${host}`);
   await fs.mkdir(output, { recursive: true });
+  await fs.rm(path.join(output, 'ui'), { recursive: true, force: true });
+  await fs.rm(path.join(output, 'backend'), { recursive: true, force: true });
   await copy('dist-host-ui', path.join(output, 'ui'));
   await copy('plugin-dist', path.join(output, 'backend'));
   await esbuild.build({
